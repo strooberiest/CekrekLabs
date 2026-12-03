@@ -1,0 +1,160 @@
+import type { BoothRemoteSession } from './types';
+import type { OriginalSessionPhotoPayload, PreviewThumbnailResult } from './previewThumbs';
+
+export function generateUniqueSessionId(): string {
+  const ts = Date.now().toString(36);
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+      ? Array.from(crypto.getRandomValues(new Uint8Array(6)))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+      : Math.random().toString(36).slice(2, 12);
+  return `bp-${ts}-${rand}`;
+}
+
+export function isValidEmail(email: string): boolean {
+  const trimmed = email.trim();
+  if (!trimmed || trimmed.length > 254 || /[\r\n,;<>]/.test(trimmed)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+function buildAuthHeaders(sessionToken?: string | null): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (sessionToken) {
+    headers['X-Booth-Session-Token'] = sessionToken;
+  }
+  return headers;
+}
+
+export interface SubmitPrintPayload {
+  sessionId: string;
+  sessionToken?: string | null;
+  frameName: string;
+  digitalPng: string;
+  printSheet4RPng: string;
+  framedPreview?: PreviewThumbnailResult | null;
+  originals?: OriginalSessionPhotoPayload[];
+}
+
+export interface SubmitPrintResponse {
+  deduplicated: boolean;
+  sessionToken?: string;
+  session: BoothRemoteSession;
+}
+
+export async function submitSilentPrintJob(
+  payload: SubmitPrintPayload,
+): Promise<SubmitPrintResponse> {
+  const res = await fetch('/api/booth/print', {
+    method: 'POST',
+    headers: buildAuthHeaders(payload.sessionToken),
+    body: JSON.stringify({
+      sessionId: payload.sessionId,
+      frameName: payload.frameName,
+      digitalPng: payload.digitalPng,
+      printSheet4RPng: payload.printSheet4RPng,
+      framedPreview: payload.framedPreview ?? null,
+      originals: payload.originals ?? [],
+      idempotencyKey: payload.sessionId,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<SubmitPrintResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Print service returned HTTP ${res.status}.`);
+  }
+  return {
+    deduplicated: Boolean(data.deduplicated),
+    sessionToken: data.sessionToken,
+    session: data.session,
+  };
+}
+
+export async function pollBoothSession(
+  sessionId: string,
+  sessionToken?: string | null,
+): Promise<BoothRemoteSession | null> {
+  const headers: Record<string, string> = {};
+  if (sessionToken) {
+    headers['X-Booth-Session-Token'] = sessionToken;
+  }
+  const res = await fetch(`/api/booth/session/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  if (res.status === 404 || res.status === 401) return null;
+  const data = (await res.json().catch(() => ({}))) as {
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Session status check failed (${res.status}).`);
+  }
+  return data.session;
+}
+
+export async function sendDigitalPhotoEmail(params: {
+  sessionId: string;
+  sessionToken?: string | null;
+  email: string;
+}): Promise<{ deduplicated: boolean; session: BoothRemoteSession }> {
+  const res = await fetch('/api/booth/email', {
+    method: 'POST',
+    headers: buildAuthHeaders(params.sessionToken),
+    body: JSON.stringify({
+      sessionId: params.sessionId,
+      email: params.email.trim(),
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    deduplicated?: boolean;
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Email service returned HTTP ${res.status}.`);
+  }
+  return {
+    deduplicated: Boolean(data.deduplicated),
+    session: data.session,
+  };
+}
+
+export async function retryPrintAsOperator(params: {
+  sessionId: string;
+  operatorPin: string;
+}): Promise<BoothRemoteSession> {
+  const res = await fetch('/api/booth/print/retry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Operator retry rejected (${res.status}).`);
+  }
+  return data.session;
+}
+
+export async function notifySessionClosed(
+  sessionId: string,
+  sessionToken?: string | null,
+): Promise<void> {
+  try {
+    const headers: Record<string, string> = {};
+    if (sessionToken) {
+      headers['X-Booth-Session-Token'] = sessionToken;
+    }
+    await fetch(`/api/booth/session/${encodeURIComponent(sessionId)}/close`, {
+      method: 'POST',
+      headers,
+    });
+  } catch {
+    // Non-blocking best-effort notification
+  }
+}

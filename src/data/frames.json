@@ -1,0 +1,1194 @@
+[
+  {
+    "id": "blue-toy-story",
+    "name": "Blue Toy Story",
+    "category": "Character",
+    "subcategory": "Toy Story",
+    "src": "/frames/blue-toy-story.png",
+    "thumbnail": "/frames/blue-toy-story.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot character photobooth frame (591×1772px).",
+    "tags": [
+      "toy story",
+      "pixar",
+      "disney",
+      "character"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 154,
+        "y": 128,
+        "width": 276,
+        "height": 374
+      },
+      {
+        "x": 154,
+        "y": 524,
+        "width": 276,
+        "height": 372
+      },
+      {
+        "x": 154,
+        "y": 918,
+        "width": 276,
+        "height": 372
+      },
+      {
+        "x": 154,
+        "y": 1312,
+        "width": 276,
+        "height": 372
+      }
+    ]
+  },
+  {
+    "id": "minions-4",
+    "name": "Minions 4",
+    "category": "Character",
+    "subcategory": "Minions",
+    "src": "/frames/minions-4.png",
+    "thumbnail": "/frames/minions-4.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot character photobooth frame (591×1772px).",
+    "tags": [
+      "minions",
+      "character",
+      "cute"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 98,
+        "y": 66,
+        "width": 392,
+        "height": 278
+      },
+      {
+        "x": 98,
+        "y": 408,
+        "width": 392,
+        "height": 278
+      },
+      {
+        "x": 98,
+        "y": 770,
+        "width": 392,
+        "height": 276
+      },
+      {
+        "x": 98,
+        "y": 1142,
+        "width": 392,
+        "height": 278
+      }
+    ]
+  },
+  {
+    "id": "minions-blue",
+    "name": "Minions Blue",
+    "category": "Character",
+    "subcategory": "Minions",
+    "src": "/frames/minions-blue.png",
+    "thumbnail": "/frames/minions-blue.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot character photobooth frame (591×1772px).",
+    "tags": [
+      "minions",
+      "character",
+      "cute"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 58,
+        "y": 224,
+        "width": 450,
+        "height": 448
+      },
+      {
+        "x": 58,
+        "y": 726,
+        "width": 450,
+        "height": 450
+      },
+      {
+        "x": 58,
+        "y": 1230,
+        "width": 450,
+        "height": 448
+      }
+    ]
+  },
+  {
+    "id": "minions-yellow",
+    "name": "Minions Yellow",
+    "category": "Character",
+    "subcategory": "Minions",
+    "src": "/frames/minions-yellow.png",
+    "thumbnail": "/frames/minions-yellow.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot character photobooth frame (591×1772px).",
+    "tags": [
+      "minions",
+      "character",
+      "cute"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 70,
+        "y": 336,
+        "width": 452,
+        "height": 388
+      },
+      {
+        "x": 70,
+        "y": 812,
+        "width": 452,
+        "height": 450
+      },
+      {
+        "x": 70,
+        "y": 1286,
+        "width": 452,
+        "height": 450
+      }
+    ]
+  },
+  {
+    "id": "toy-story",
+    "name": "Toy Story",
+    "category": "Character",
+    "subcategory": "Toy Story",
+    "src": "/frames/toy-story.png",
+    "thumbnail": "/frames/toy-story.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot character photobooth frame (591×1772px).",
+    "tags": [
+      "toy story",
+      "pixar",
+      "disney",
+      "character"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 92,
+        "y": 324,
+        "width": 408,
+        "height": 252
+      },
+      {
+        "x": 92,
+        "y": 740,
+        "width": 408,
+        "height": 252
+      },
+      {
+        "x": 92,
+        "y": 1156,
+        "width": 408,
+        "height": 252
+      }
+    ]
+  },
+  {
+    "id": "happy-graduation-blue",
+    "name": "Happy Graduation Blue",
+    "category": "Graduation",
+    "subcategory": "Blue Edition",
+    "src": "/frames/happy-graduation-blue.png",
+    "thumbnail": "/frames/happy-graduation-blue.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot graduation photobooth frame (591×1772px).",
+    "tags": [
+      "graduation",
+      "celebration",
+      "happy graduation"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 38,
+        "y": 264,
+        "width": 476,
+        "height": 462
+      },
+      {
+        "x": 38,
+        "y": 760,
+        "width": 476,
+        "height": 460
+      },
+      {
+        "x": 38,
+        "y": 1254,
+        "width": 476,
+        "height": 462
+      }
+    ]
+  },
+  {
+    "id": "happy-graduation-blue-pink",
+    "name": "Happy Graduation Blue Pink",
+    "category": "Graduation",
+    "subcategory": "Blue Edition",
+    "src": "/frames/happy-graduation-blue-pink.png",
+    "thumbnail": "/frames/happy-graduation-blue-pink.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot graduation photobooth frame (591×1772px).",
+    "tags": [
+      "graduation",
+      "celebration",
+      "happy graduation"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 38,
+        "y": 264,
+        "width": 476,
+        "height": 462
+      },
+      {
+        "x": 38,
+        "y": 760,
+        "width": 476,
+        "height": 460
+      },
+      {
+        "x": 38,
+        "y": 1254,
+        "width": 476,
+        "height": 462
+      }
+    ]
+  },
+  {
+    "id": "happy-graduation-pink-yellow",
+    "name": "Happy Graduation Pink Yellow",
+    "category": "Graduation",
+    "subcategory": "Celebration",
+    "src": "/frames/happy-graduation-pink-yellow.png",
+    "thumbnail": "/frames/happy-graduation-pink-yellow.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot graduation photobooth frame (591×1772px).",
+    "tags": [
+      "graduation",
+      "celebration",
+      "happy graduation"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 38,
+        "y": 264,
+        "width": 476,
+        "height": 462
+      },
+      {
+        "x": 38,
+        "y": 760,
+        "width": 476,
+        "height": 460
+      },
+      {
+        "x": 38,
+        "y": 1254,
+        "width": 476,
+        "height": 462
+      }
+    ]
+  },
+  {
+    "id": "happy-graduation-red",
+    "name": "Happy Graduation Red",
+    "category": "Graduation",
+    "subcategory": "Celebration",
+    "src": "/frames/happy-graduation-red.png",
+    "thumbnail": "/frames/happy-graduation-red.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot graduation photobooth frame (591×1772px).",
+    "tags": [
+      "graduation",
+      "celebration",
+      "happy graduation"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 38,
+        "y": 264,
+        "width": 476,
+        "height": 462
+      },
+      {
+        "x": 38,
+        "y": 760,
+        "width": 476,
+        "height": 460
+      },
+      {
+        "x": 38,
+        "y": 1254,
+        "width": 476,
+        "height": 462
+      }
+    ]
+  },
+  {
+    "id": "happy-graduation-yellow-black",
+    "name": "Happy Graduation Yellow Black",
+    "category": "Graduation",
+    "subcategory": "Celebration",
+    "src": "/frames/happy-graduation-yellow-black.png",
+    "thumbnail": "/frames/happy-graduation-yellow-black.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot graduation photobooth frame (591×1772px).",
+    "tags": [
+      "graduation",
+      "celebration",
+      "happy graduation"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 38,
+        "y": 264,
+        "width": 476,
+        "height": 462
+      },
+      {
+        "x": 38,
+        "y": 760,
+        "width": 476,
+        "height": 460
+      },
+      {
+        "x": 38,
+        "y": 1254,
+        "width": 476,
+        "height": 462
+      }
+    ]
+  },
+  {
+    "id": "pastel-cute-polkadot-frame",
+    "name": "Pastel Cute Polkadot Frame",
+    "category": "Polkadots",
+    "subcategory": "Pastel",
+    "src": "/frames/pastel-cute-polkadot-frame.png",
+    "thumbnail": "/frames/pastel-cute-polkadot-frame.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 94,
+        "y": 380,
+        "width": 404,
+        "height": 230
+      },
+      {
+        "x": 94,
+        "y": 652,
+        "width": 404,
+        "height": 230
+      },
+      {
+        "x": 94,
+        "y": 924,
+        "width": 404,
+        "height": 230
+      },
+      {
+        "x": 94,
+        "y": 1196,
+        "width": 404,
+        "height": 230
+      }
+    ]
+  },
+  {
+    "id": "polkadots-4-blue",
+    "name": "Polkadots 4 Blue",
+    "category": "Polkadots",
+    "subcategory": "Blue",
+    "src": "/frames/polkadots-4-blue.png",
+    "thumbnail": "/frames/polkadots-4-blue.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 208,
+        "y": 356,
+        "width": 316,
+        "height": 252
+      },
+      {
+        "x": 208,
+        "y": 615,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 868,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 1124,
+        "width": 316,
+        "height": 244
+      }
+    ]
+  },
+  {
+    "id": "polkadots-4-pink",
+    "name": "Polkadots 4 Pink",
+    "category": "Polkadots",
+    "subcategory": "Pink",
+    "src": "/frames/polkadots-4-pink.png",
+    "thumbnail": "/frames/polkadots-4-pink.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 208,
+        "y": 356,
+        "width": 316,
+        "height": 252
+      },
+      {
+        "x": 208,
+        "y": 615,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 868,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 1124,
+        "width": 316,
+        "height": 244
+      }
+    ]
+  },
+  {
+    "id": "polkadots-4-yellow",
+    "name": "Polkadots 4 Yellow",
+    "category": "Polkadots",
+    "subcategory": "Yellow",
+    "src": "/frames/polkadots-4-yellow.png",
+    "thumbnail": "/frames/polkadots-4-yellow.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 208,
+        "y": 356,
+        "width": 316,
+        "height": 252
+      },
+      {
+        "x": 208,
+        "y": 615,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 868,
+        "width": 316,
+        "height": 244
+      },
+      {
+        "x": 208,
+        "y": 1124,
+        "width": 316,
+        "height": 244
+      }
+    ]
+  },
+  {
+    "id": "polkadots-blue",
+    "name": "Polkadots Blue",
+    "category": "Polkadots",
+    "subcategory": "Blue",
+    "src": "/frames/polkadots-blue.png",
+    "thumbnail": "/frames/polkadots-blue.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "5-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 5,
+    "slots": [
+      {
+        "x": 278,
+        "y": 124,
+        "width": 212,
+        "height": 308
+      },
+      {
+        "x": 278,
+        "y": 444,
+        "width": 212,
+        "height": 312
+      },
+      {
+        "x": 278,
+        "y": 764,
+        "width": 212,
+        "height": 310
+      },
+      {
+        "x": 278,
+        "y": 1086,
+        "width": 212,
+        "height": 308
+      },
+      {
+        "x": 278,
+        "y": 1402,
+        "width": 212,
+        "height": 308
+      }
+    ]
+  },
+  {
+    "id": "polkadots-pink",
+    "name": "Polkadots Pink",
+    "category": "Polkadots",
+    "subcategory": "Pink",
+    "src": "/frames/polkadots-pink.png",
+    "thumbnail": "/frames/polkadots-pink.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "5-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 5,
+    "slots": [
+      {
+        "x": 278,
+        "y": 124,
+        "width": 212,
+        "height": 308
+      },
+      {
+        "x": 278,
+        "y": 444,
+        "width": 212,
+        "height": 310
+      },
+      {
+        "x": 278,
+        "y": 764,
+        "width": 212,
+        "height": 310
+      },
+      {
+        "x": 278,
+        "y": 1086,
+        "width": 212,
+        "height": 308
+      },
+      {
+        "x": 278,
+        "y": 1402,
+        "width": 212,
+        "height": 308
+      }
+    ]
+  },
+  {
+    "id": "polkadots-pink-blue",
+    "name": "Polkadots Pink Blue",
+    "category": "Polkadots",
+    "subcategory": "Pink",
+    "src": "/frames/polkadots-pink-blue.png",
+    "thumbnail": "/frames/polkadots-pink-blue.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "8-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 8,
+    "slots": [
+      {
+        "x": 306,
+        "y": 354,
+        "width": 242,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 506,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 658,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 810,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 960,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 46,
+        "y": 1112,
+        "width": 242,
+        "height": 294
+      },
+      {
+        "x": 306,
+        "y": 1264,
+        "width": 242,
+        "height": 294
+      },
+      {
+        "x": 46,
+        "y": 1416,
+        "width": 242,
+        "height": 294
+      }
+    ]
+  },
+  {
+    "id": "polkadots-red",
+    "name": "Polkadots Red",
+    "category": "Polkadots",
+    "subcategory": "Red",
+    "src": "/frames/polkadots-red.png",
+    "thumbnail": "/frames/polkadots-red.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "8-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 8,
+    "slots": [
+      {
+        "x": 306,
+        "y": 354,
+        "width": 242,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 506,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 658,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 810,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 960,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 46,
+        "y": 1112,
+        "width": 242,
+        "height": 294
+      },
+      {
+        "x": 306,
+        "y": 1264,
+        "width": 242,
+        "height": 294
+      },
+      {
+        "x": 46,
+        "y": 1416,
+        "width": 242,
+        "height": 294
+      }
+    ]
+  },
+  {
+    "id": "polkadots-yellow-pink",
+    "name": "Polkadots Yellow Pink",
+    "category": "Polkadots",
+    "subcategory": "Yellow",
+    "src": "/frames/polkadots-yellow-pink.png",
+    "thumbnail": "/frames/polkadots-yellow-pink.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "8-shot polkadots photobooth frame (591×1772px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 8,
+    "slots": [
+      {
+        "x": 304,
+        "y": 354,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 506,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 658,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 44,
+        "y": 810,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 304,
+        "y": 960,
+        "width": 244,
+        "height": 296
+      },
+      {
+        "x": 46,
+        "y": 1112,
+        "width": 242,
+        "height": 294
+      },
+      {
+        "x": 304,
+        "y": 1264,
+        "width": 244,
+        "height": 294
+      },
+      {
+        "x": 46,
+        "y": 1416,
+        "width": 242,
+        "height": 294
+      }
+    ]
+  },
+  {
+    "id": "black-basic",
+    "name": "Black Basic",
+    "category": "Basic",
+    "subcategory": "Monochrome",
+    "src": "/frames/black-basic.png",
+    "thumbnail": "/frames/black-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "green",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "black"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 88,
+        "y": 128,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 562,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 996,
+        "width": 416,
+        "height": 418
+      }
+    ]
+  },
+  {
+    "id": "blue-basic",
+    "name": "Blue Basic",
+    "category": "Basic",
+    "subcategory": "Color",
+    "src": "/frames/blue-basic.png",
+    "thumbnail": "/frames/blue-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "blue"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 86,
+        "y": 128,
+        "width": 420,
+        "height": 418
+      },
+      {
+        "x": 86,
+        "y": 562,
+        "width": 420,
+        "height": 418
+      },
+      {
+        "x": 86,
+        "y": 996,
+        "width": 420,
+        "height": 418
+      }
+    ]
+  },
+  {
+    "id": "pink-basic",
+    "name": "Pink Basic",
+    "category": "Basic",
+    "subcategory": "Color",
+    "src": "/frames/pink-basic.png",
+    "thumbnail": "/frames/pink-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "pink"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 88,
+        "y": 128,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 562,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 996,
+        "width": 416,
+        "height": 418
+      }
+    ]
+  },
+  {
+    "id": "red-basic",
+    "name": "Red Basic",
+    "category": "Basic",
+    "subcategory": "Color",
+    "src": "/frames/red-basic.png",
+    "thumbnail": "/frames/red-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "red"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 88,
+        "y": 128,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 562,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 996,
+        "width": 416,
+        "height": 418
+      }
+    ]
+  },
+  {
+    "id": "white-basic",
+    "name": "White Basic",
+    "category": "Basic",
+    "subcategory": "Monochrome",
+    "src": "/frames/white-basic.png",
+    "thumbnail": "/frames/white-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "green",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "white"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 86,
+        "y": 128,
+        "width": 420,
+        "height": 418
+      },
+      {
+        "x": 86,
+        "y": 562,
+        "width": 420,
+        "height": 418
+      },
+      {
+        "x": 86,
+        "y": 996,
+        "width": 420,
+        "height": 418
+      }
+    ]
+  },
+  {
+    "id": "yellow-basic",
+    "name": "Yellow Basic",
+    "category": "Basic",
+    "subcategory": "Color",
+    "src": "/frames/yellow-basic.png",
+    "thumbnail": "/frames/yellow-basic.png",
+    "width": 591,
+    "height": 1772,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (591×1772px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "yellow"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 88,
+        "y": 128,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 562,
+        "width": 416,
+        "height": 418
+      },
+      {
+        "x": 88,
+        "y": 996,
+        "width": 416,
+        "height": 418
+      }
+    ]
+  }
+]

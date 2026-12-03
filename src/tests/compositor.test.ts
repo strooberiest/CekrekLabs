@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { computeCoverCropRect, getFilterCss } from '../features/export/compositor';
+
+describe('Cover-Crop Math & Filter Policy', () => {
+  it('covers a landscape slot with a portrait photo without leaving empty borders', () => {
+    const rect = computeCoverCropRect(40, 40, 520, 380, 600, 1000, {
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    });
+    expect(rect.dw).toBeGreaterThanOrEqual(520);
+    expect(rect.dh).toBeGreaterThanOrEqual(380);
+    // Centered horizontally & vertically
+    expect(rect.dx).toBeCloseTo(40 + (520 - rect.dw) / 2, 4);
+    expect(rect.dy).toBeCloseTo(40 + (380 - rect.dh) / 2, 4);
+  });
+
+  it('clamps extreme pan values so image edges never pull inside the slot', () => {
+    const rect = computeCoverCropRect(100, 200, 400, 300, 1280, 720, {
+      zoom: 1.5,
+      panX: 5, // out-of-range pan should clamp to 1
+      panY: -5, // out-of-range pan should clamp to -1
+    });
+
+    // Left edge must be <= slotX, right edge >= slotX + slotW
+    expect(rect.dx).toBeLessThanOrEqual(100 + 0.001);
+    expect(rect.dx + rect.dw).toBeGreaterThanOrEqual(100 + 400 - 0.001);
+    // Top edge must be <= slotY, bottom edge >= slotY + slotH
+    expect(rect.dy).toBeLessThanOrEqual(200 + 0.001);
+    expect(rect.dy + rect.dh).toBeGreaterThanOrEqual(200 + 300 - 0.001);
+  });
+
+  it('scales dimensions proportionally with zoom', () => {
+    const base = computeCoverCropRect(0, 0, 500, 500, 1000, 1000, { zoom: 1, panX: 0, panY: 0 });
+    const zoomed = computeCoverCropRect(0, 0, 500, 500, 1000, 1000, { zoom: 2, panX: 0, panY: 0 });
+    expect(zoomed.dw).toBeCloseTo(base.dw * 2, 4);
+    expect(zoomed.dh).toBeCloseTo(base.dh * 2, 4);
+  });
+
+  it('returns consistent CSS fallback strings from the unified filter registry', () => {
+    expect(getFilterCss('normal')).toBe('none');
+    expect(getFilterCss('bw')).toContain('grayscale');
+    expect(getFilterCss('warm')).toContain('sepia');
+    expect(getFilterCss('kodak-portra')).toContain('saturate');
+  });
+});

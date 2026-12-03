@@ -1,0 +1,932 @@
+/**
+ * blockphoto Local Silent Print & Google SMTP Email Delivery Service
+ *
+ * Security & Reliability Guarantees:
+ * - Isolated per-session storage (.booth-runtime/sessions/<sessionId>/)
+ * - Per-session cryptographic authorization token (X-Booth-Session-Token, stored as SHA-256 hash)
+ *   so Customer B can never access, poll, or email Customer A's photos
+ * - Silent printing to Epson L3110 via OS spooler (CUPS lp/lpstat on macOS/Linux,
+ *   PowerShell PrintDocument on Windows) with real honest status tracking
+ * - Strictly prevents duplicate print jobs & duplicate email sends
+ * - Never auto-retries when previous print status is unknown; operator-only retry on explicit error
+ * - Sends ONLY the session's original HD `digital.png` as `blockphoto-photo.png` directly via
+ *   Google SMTP (Nodemailer) — NEVER exposes an arbitrary open SMTP relay endpoint
+ * - Automatic retention cleanup that NEVER deletes files while print or email jobs are active
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import {
+  buildOriginalFilename,
+  detectImageMimeFromBuffer,
+  getSmtpConfig,
+  isSmtpReady,
+  loadServerEnv,
+  mimeTypeToExtension,
+  sendSessionDigitalPhoto,
+  syncServerEnvIfChanged,
+  validateRecipientEmail,
+} from './emailService.mjs';
+
+const execFileAsync = promisify(execFile);
+
+const ROOT_DIR = process.cwd();
+const RUNTIME_DIR = path.resolve(ROOT_DIR, '.booth-runtime');
+const SESSIONS_DIR = path.join(RUNTIME_DIR, 'sessions');
+
+loadServerEnv(false);
+
+export function getBoothConfig() {
+  syncServerEnvIfChanged();
+  return {
+    printerName: process.env.BOOTH_PRINTER_NAME || 'Epson_L3110',
+    printMode: (process.env.BOOTH_PRINT_MODE || 'auto').toLowerCase(), // 'auto' | 'simulate'
+    operatorPin: (process.env.BOOTH_OPERATOR_PIN || '').trim(),
+    retentionMinutes: Math.max(1, Number(process.env.BOOTH_RETENTION_MINUTES || 15)),
+  };
+}
+
+export function verifyOperatorPin(providedPin, expectedPin) {
+  const actual = typeof providedPin === 'string' ? providedPin.trim() : '';
+  const expected = typeof expectedPin === 'string' ? expectedPin.trim() : '';
+  if (!actual || !expected) return false;
+  const actualBuf = Buffer.from(actual, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+
+const sessions = new Map();
+const activePollers = new Map();
+
+function sanitizeSessionId(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim();
+  if (!/^[a-zA-Z0-9_-]{8,80}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+function verifySessionToken(record, providedToken) {
+  if (!record?.sessionTokenHash || typeof providedToken !== 'string' || !providedToken.trim()) {
+    return false;
+  }
+  const actualBuf = Buffer.from(hashToken(providedToken.trim()), 'hex');
+  const expectedBuf = Buffer.from(record.sessionTokenHash, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function getHeaderSessionToken(req) {
+  const headers = req.headers || {};
+  const raw = headers['x-booth-session-token'] ?? headers['X-Booth-Session-Token'];
+  return Array.isArray(raw) ? raw[0] : raw || '';
+}
+
+function getSessionDir(sessionId) {
+  return path.join(SESSIONS_DIR, sessionId);
+}
+
+function persistSession(record) {
+  const dir = getSessionDir(record.sessionId);
+  fs.mkdirSync(dir, { recursive: true });
+  const metaPath = path.join(dir, 'meta.json');
+  fs.writeFileSync(metaPath, JSON.stringify(record, null, 2));
+}
+
+function loadSession(sessionId) {
+  if (sessions.has(sessionId)) return sessions.get(sessionId);
+  const metaPath = path.join(getSessionDir(sessionId), 'meta.json');
+  if (!fs.existsSync(metaPath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    sessions.set(sessionId, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function stripDataUrlPrefix(dataUrl) {
+  const idx = dataUrl.indexOf(',');
+  return idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+}
+
+function isJobActive(status) {
+  return (
+    status === 'preparing' ||
+    status === 'queued' ||
+    status === 'printing' ||
+    status === 'sending'
+  );
+}
+
+function toPublicSessionState(record) {
+  return {
+    sessionId: record.sessionId,
+    frameName: record.frameName,
+    createdAt: record.createdAt,
+    printJob: { ...record.printJob },
+    emailJob: { ...record.emailJob },
+    customerClosed: Boolean(record.customerClosed),
+  };
+}
+
+// ============================================================================
+// REAL OS PRINTER INTEGRATION (CUPS Epson L3110 + Honest Status Polling)
+// ============================================================================
+
+async function detectTargetPrinter(preferredName) {
+  if (process.platform === 'win32') {
+    return preferredName || 'EPSON L3110 Series';
+  }
+  try {
+    const { stdout } = await execFileAsync('lpstat', ['-p'], { timeout: 3000 });
+    const lines = stdout.split(/\r?\n/);
+    const installed = [];
+    for (const line of lines) {
+      const m = /^printer\s+(\S+)\s+/i.exec(line);
+      if (m) installed.push(m[1]);
+    }
+    if (installed.length === 0) return null;
+    const exact = installed.find((p) => p.toLowerCase() === preferredName.toLowerCase());
+    if (exact) return exact;
+    const l3110 = installed.find((p) => /l3110/i.test(p) || (/epson/i.test(p) && /3110/i.test(p)));
+    if (l3110) return l3110;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function stopPoller(sessionId) {
+  const timer = activePollers.get(sessionId);
+  if (timer) {
+    clearInterval(timer);
+    activePollers.delete(sessionId);
+  }
+}
+
+function startCupsStatusPoller(record, printerName, cupsJobId) {
+  stopPoller(record.sessionId);
+  const startedAt = Date.now();
+  const MAX_POLL_MS = 5 * 60 * 1000;
+
+  const timer = setInterval(async () => {
+    try {
+      if (Date.now() - startedAt > MAX_POLL_MS) {
+        record.printJob.status = 'unknown';
+        record.printJob.completionConfirmed = false;
+        record.printJob.message = 'Printer status timed out. Operator should verify physical tray.';
+        record.printJob.updatedAt = Date.now();
+        persistSession(record);
+        stopPoller(record.sessionId);
+        return;
+      }
+
+      const activeOut = await execFileAsync('lpstat', ['-W', 'not-completed', '-o', printerName], {
+        timeout: 3000,
+      })
+        .then((r) => r.stdout)
+        .catch(() => '');
+
+      if (activeOut.includes(cupsJobId)) {
+        const pStatus = await execFileAsync('lpstat', ['-p', printerName], { timeout: 3000 })
+          .then((r) => r.stdout)
+          .catch(() => '');
+
+        if (/disabled|stopped|offline|error/i.test(pStatus)) {
+          record.printJob.status = 'error';
+          record.printJob.completionConfirmed = false;
+          record.printJob.error = `Printer ${printerName} is stopped or offline.`;
+          record.printJob.message = 'Printer needs operator attention.';
+          record.printJob.updatedAt = Date.now();
+          persistSession(record);
+          stopPoller(record.sessionId);
+          return;
+        }
+
+        const isActivelyPrinting =
+          pStatus.includes(cupsJobId) || /now printing/i.test(pStatus);
+        record.printJob.status = isActivelyPrinting ? 'printing' : 'queued';
+        record.printJob.completionConfirmed = false;
+        record.printJob.message = isActivelyPrinting
+          ? `Printing on ${printerName}...`
+          : `Queued on ${printerName}...`;
+        record.printJob.updatedAt = Date.now();
+        persistSession(record);
+        return;
+      }
+
+      const doneOut = await execFileAsync('lpstat', ['-W', 'completed', '-o', printerName], {
+        timeout: 3000,
+      })
+        .then((r) => r.stdout)
+        .catch(() => '');
+
+      if (doneOut.includes(cupsJobId)) {
+        record.printJob.status = 'completed';
+        record.printJob.completionConfirmed = true;
+        record.printJob.completedAt = Date.now();
+        record.printJob.message = `Completed on ${printerName}.`;
+        record.printJob.updatedAt = Date.now();
+        persistSession(record);
+        stopPoller(record.sessionId);
+        return;
+      }
+
+      record.printJob.status = 'unknown';
+      record.printJob.completionConfirmed = false;
+      record.printJob.message = 'Print job left queue without completion confirmation.';
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+      stopPoller(record.sessionId);
+    } catch {
+      // Keep polling on transient lpstat hiccup
+    }
+  }, 1500);
+
+  activePollers.set(record.sessionId, timer);
+}
+
+async function dispatchPrintJob(record, printFilePath) {
+  const cfg = getBoothConfig();
+  record.printJob.status = 'preparing';
+  record.printJob.completionConfirmed = false;
+  record.printJob.error = null;
+  record.printJob.message = 'Preparing 4R dual-strip print sheet...';
+  record.printJob.updatedAt = Date.now();
+  persistSession(record);
+
+  if (cfg.printMode === 'simulate') {
+    record.printJob.printerName = `${cfg.printerName} (Simulated)`;
+    record.printJob.status = 'queued';
+    record.printJob.message = 'Queued on Epson L3110 (simulation)...';
+    record.printJob.updatedAt = Date.now();
+    persistSession(record);
+
+    setTimeout(() => {
+      if (record.printJob.status !== 'queued') return;
+      record.printJob.status = 'printing';
+      record.printJob.message = 'Printing 4R dual-strip photo...';
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+    }, 1800);
+
+    setTimeout(() => {
+      if (record.printJob.status !== 'printing') return;
+      record.printJob.status = 'completed';
+      record.printJob.completionConfirmed = true;
+      record.printJob.completedAt = Date.now();
+      record.printJob.message = 'Print completed.';
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+    }, 6500);
+    return;
+  }
+
+  const detectedPrinter = await detectTargetPrinter(cfg.printerName);
+  if (!detectedPrinter) {
+    record.printJob.status = 'error';
+    record.printJob.completionConfirmed = false;
+    record.printJob.error = `Printer "${cfg.printerName}" is not connected or installed in OS print spooler.`;
+    record.printJob.message = 'Printer offline — operator attention needed.';
+    record.printJob.updatedAt = Date.now();
+    persistSession(record);
+    return;
+  }
+
+  record.printJob.printerName = detectedPrinter;
+
+  try {
+    if (process.platform === 'win32') {
+      const safePrinter = detectedPrinter.replace(/'/g, "''");
+      const safeFile = printFilePath.replace(/'/g, "''");
+      const psScript = `
+        Add-Type -AssemblyName System.Drawing
+        $doc = New-Object System.Drawing.Printing.PrintDocument
+        $doc.PrinterSettings.PrinterName = '${safePrinter}'
+        if (-not $doc.PrinterSettings.IsValid) { throw "Invalid printer: ${safePrinter}" }
+        $doc.DefaultPageSettings.Landscape = $false
+        $img = [System.Drawing.Image]::FromFile('${safeFile}')
+        $doc.add_PrintPage({
+          param($s, $e)
+          $e.Graphics.DrawImage($img, $e.PageBounds)
+          $e.HasMorePages = $false
+        })
+        $doc.Print()
+        $img.Dispose()
+      `;
+      record.printJob.status = 'printing';
+      record.printJob.message = `Sending 4R sheet to ${detectedPrinter}...`;
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+        timeout: 30000,
+      });
+
+      record.printJob.status = 'queued';
+      record.printJob.completionConfirmed = false;
+      record.printJob.message = `Sent to ${detectedPrinter} print queue.`;
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+      return;
+    }
+
+    const { stdout } = await execFileAsync(
+      'lp',
+      [
+        '-d',
+        detectedPrinter,
+        '-t',
+        `blockphoto-${record.sessionId}`,
+        '-o',
+        'media=4x6',
+        '-o',
+        'fit-to-page',
+        printFilePath,
+      ],
+      { timeout: 15000 },
+    );
+
+    const match = /request id is\s+(\S+)/i.exec(stdout);
+    const cupsJobId = match ? match[1] : null;
+    record.printJob.spoolerJobId = cupsJobId;
+    record.printJob.status = 'queued';
+    record.printJob.completionConfirmed = false;
+    record.printJob.message = `Queued on ${detectedPrinter}...`;
+    record.printJob.updatedAt = Date.now();
+    persistSession(record);
+
+    if (cupsJobId) {
+      startCupsStatusPoller(record, detectedPrinter, cupsJobId);
+    }
+  } catch (err) {
+    record.printJob.status = 'error';
+    record.printJob.completionConfirmed = false;
+    record.printJob.error = err instanceof Error ? err.message : 'Failed to submit print job.';
+    record.printJob.message = 'Printing failed — operator retry required.';
+    record.printJob.updatedAt = Date.now();
+    persistSession(record);
+  }
+}
+
+// ============================================================================
+// DATA RETENTION SWEEPER (Never deletes files while print or email is active!)
+// ============================================================================
+
+export function sweepExpiredSessions(now = Date.now()) {
+  const cfg = getBoothConfig();
+  const maxAgeMs = cfg.retentionMinutes * 60 * 1000;
+  let removed = 0;
+
+  if (!fs.existsSync(SESSIONS_DIR)) return 0;
+
+  for (const entry of fs.readdirSync(SESSIONS_DIR)) {
+    const sessionId = sanitizeSessionId(entry);
+    if (!sessionId) continue;
+    const record = loadSession(sessionId);
+    if (!record) continue;
+
+    if (isJobActive(record.printJob?.status) || isJobActive(record.emailJob?.status)) {
+      continue;
+    }
+
+    const lastActivity = Math.max(
+      record.createdAt || 0,
+      record.printJob?.updatedAt || 0,
+      record.emailJob?.updatedAt || 0,
+      record.customerClosedAt || 0,
+    );
+
+    if (now - lastActivity >= maxAgeMs) {
+      stopPoller(sessionId);
+      sessions.delete(sessionId);
+      fs.rmSync(getSessionDir(sessionId), { recursive: true, force: true });
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+const retentionTimer = setInterval(() => {
+  try {
+    sweepExpiredSessions();
+  } catch {
+    // Ignore sweep errors
+  }
+}, 60 * 1000);
+retentionTimer.unref?.();
+
+// ============================================================================
+// HTTP REQUEST HANDLER (Mounted in Vite middleware OR standalone server)
+// ============================================================================
+
+function readJsonBody(req, maxBytes = 40 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Payload too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('Invalid JSON payload.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(body);
+}
+
+export async function handleBoothApiRequest(req, res) {
+  const urlObj = new URL(req.url || '/', 'http://localhost');
+  const pathname = urlObj.pathname;
+
+  if (!pathname.startsWith('/api/booth')) {
+    return false;
+  }
+
+  try {
+    // GET /api/booth/health (never exposes SMTP_PASS or secrets!)
+    if (req.method === 'GET' && pathname === '/api/booth/health') {
+      const cfg = getBoothConfig();
+      const smtpCfg = getSmtpConfig();
+      const detected = await detectTargetPrinter(cfg.printerName);
+      sendJson(res, 200, {
+        ok: true,
+        configuredPrinter: cfg.printerName,
+        detectedPrinter: detected,
+        printMode: cfg.printMode,
+        emailEnabled: smtpCfg.enabled,
+        smtpHost: smtpCfg.host,
+        smtpConfigured: isSmtpReady(),
+        retentionMinutes: cfg.retentionMinutes,
+      });
+      return true;
+    }
+
+    // POST /api/booth/print — Store final HD digital PNG, untouched originals, inline previews & 4R sheet
+    if (req.method === 'POST' && pathname === '/api/booth/print') {
+      const body = await readJsonBody(req, 80 * 1024 * 1024);
+      const sessionId = sanitizeSessionId(body.sessionId);
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid or missing sessionId.' });
+        return true;
+      }
+
+      const existing = loadSession(sessionId);
+      if (existing) {
+        // Strict duplicate print prevention: require valid token to read existing session
+        const providedToken = getHeaderSessionToken(req);
+        if (!verifySessionToken(existing, providedToken)) {
+          sendJson(res, 409, { error: 'Session ID already exists.' });
+          return true;
+        }
+        sendJson(res, 200, {
+          deduplicated: true,
+          session: toPublicSessionState(existing),
+        });
+        return true;
+      }
+
+      if (typeof body.digitalPng !== 'string' || typeof body.printSheet4RPng !== 'string') {
+        sendJson(res, 400, { error: 'Both digitalPng and printSheet4RPng are required.' });
+        return true;
+      }
+
+      const dir = getSessionDir(sessionId);
+      fs.mkdirSync(dir, { recursive: true });
+      const digitalPath = path.join(dir, 'digital.png');
+      const printPath = path.join(dir, 'print-4r.png');
+
+      fs.writeFileSync(digitalPath, Buffer.from(stripDataUrlPrefix(body.digitalPng), 'base64'));
+      fs.writeFileSync(printPath, Buffer.from(stripDataUrlPrefix(body.printSheet4RPng), 'base64'));
+
+      // Store lightweight inline preview for the framed strip separately from HD digital.png
+      let framedPreviewMeta = null;
+      if (body.framedPreview && typeof body.framedPreview.dataUrl === 'string') {
+        const previewBuf = Buffer.from(stripDataUrlPrefix(body.framedPreview.dataUrl), 'base64');
+        const previewMime = detectImageMimeFromBuffer(previewBuf);
+        if (previewMime) {
+          const previewExt = mimeTypeToExtension(previewMime);
+          const previewFile = `framed-preview.${previewExt}`;
+          fs.writeFileSync(path.join(dir, previewFile), previewBuf);
+          framedPreviewMeta = {
+            file: previewFile,
+            mimeType: previewMime,
+            width: Number(body.framedPreview.width) || 0,
+            height: Number(body.framedPreview.height) || 0,
+          };
+        }
+      }
+
+      // Store untouched original raw captures & their lightweight previews in isolated session folders
+      const savedOriginals = [];
+      if (Array.isArray(body.originals) && body.originals.length > 0) {
+        const originalsDir = path.join(dir, 'originals');
+        const previewsDir = path.join(dir, 'previews');
+        fs.mkdirSync(originalsDir, { recursive: true });
+        fs.mkdirSync(previewsDir, { recursive: true });
+
+        const maxOriginals = 16;
+        for (let i = 0; i < Math.min(body.originals.length, maxOriginals); i++) {
+          const item = body.originals[i];
+          if (!item || typeof item.dataUrl !== 'string') continue;
+          const rawBuf = Buffer.from(stripDataUrlPrefix(item.dataUrl), 'base64');
+          const rawMime = detectImageMimeFromBuffer(rawBuf);
+          if (!rawMime) continue;
+
+          const shotIndex = i + 1;
+          const filename = buildOriginalFilename(shotIndex, rawMime);
+          fs.writeFileSync(path.join(originalsDir, filename), rawBuf);
+
+          let previewFile = null;
+          let previewMime = null;
+          if (typeof item.previewDataUrl === 'string') {
+            const pBuf = Buffer.from(stripDataUrlPrefix(item.previewDataUrl), 'base64');
+            const pMime = detectImageMimeFromBuffer(pBuf);
+            if (pMime) {
+              previewMime = pMime;
+              previewFile = `original-${String(shotIndex).padStart(2, '0')}-preview.${mimeTypeToExtension(pMime)}`;
+              fs.writeFileSync(path.join(previewsDir, previewFile), pBuf);
+            }
+          }
+
+          savedOriginals.push({
+            index: shotIndex,
+            filename,
+            mimeType: rawMime,
+            size: rawBuf.length,
+            width: Number(item.width) || 0,
+            height: Number(item.height) || 0,
+            previewFile,
+            previewMime,
+          });
+        }
+      }
+
+      // Mint per-session authorization token (stored only as SHA-256 hash on disk)
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      const now = Date.now();
+      const record = {
+        sessionId,
+        sessionTokenHash: hashToken(sessionToken),
+        frameName: typeof body.frameName === 'string' ? body.frameName : 'blockphoto Strip',
+        framedPreview: framedPreviewMeta,
+        originals: savedOriginals,
+        createdAt: now,
+        customerClosed: false,
+        customerClosedAt: null,
+        printJob: {
+          jobId: `prt-${sessionId}-${crypto.randomBytes(3).toString('hex')}`,
+          idempotencyKey:
+            typeof body.idempotencyKey === 'string' ? body.idempotencyKey : sessionId,
+          status: 'preparing',
+          completionConfirmed: false,
+          attempts: 1,
+          printerName: getBoothConfig().printerName,
+          spoolerJobId: null,
+          message: 'Preparing 4R dual-strip print job...',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null,
+        },
+        emailJob: {
+          status: 'idle',
+          recipient: null,
+          deliveryMode: null,
+          smtpAccepted: false,
+          messageId: null,
+          messageIds: [],
+          accepted: [],
+          rejected: [],
+          smtpResponse: null,
+          envelopeFrom: null,
+          envelopeTo: [],
+          attachmentFilename: null,
+          attachmentSize: null,
+          attachments: [],
+          originalCount: savedOriginals.length,
+          partCount: 1,
+          completedParts: [],
+          error: null,
+          sentAt: null,
+          updatedAt: now,
+        },
+      };
+
+      sessions.set(sessionId, record);
+      persistSession(record);
+
+      // Fire background silent printing immediately without blocking response
+      void dispatchPrintJob(record, printPath);
+
+      sendJson(res, 202, {
+        deduplicated: false,
+        sessionToken,
+        session: toPublicSessionState(record),
+      });
+      return true;
+    }
+
+    // POST /api/booth/print/retry — Operator-only retry strictly when previous print failed with error
+    if (req.method === 'POST' && pathname === '/api/booth/print/retry') {
+      const body = await readJsonBody(req);
+      const sessionId = sanitizeSessionId(body.sessionId);
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid sessionId.' });
+        return true;
+      }
+
+      const cfg = getBoothConfig();
+      if (!verifyOperatorPin(body.operatorPin, cfg.operatorPin)) {
+        sendJson(res, 403, { error: 'Invalid operator PIN.' });
+        return true;
+      }
+
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found.' });
+        return true;
+      }
+
+      if (record.printJob.status !== 'error') {
+        sendJson(res, 409, {
+          error: `Cannot retry print job in "${record.printJob.status}" state. Retry is only allowed after an explicit error.`,
+          session: toPublicSessionState(record),
+        });
+        return true;
+      }
+
+      const printPath = path.join(getSessionDir(sessionId), 'print-4r.png');
+      if (!fs.existsSync(printPath)) {
+        sendJson(res, 410, { error: 'Print sheet file is no longer available.' });
+        return true;
+      }
+
+      record.printJob.attempts += 1;
+      record.printJob.error = null;
+      record.printJob.updatedAt = Date.now();
+      persistSession(record);
+
+      void dispatchPrintJob(record, printPath);
+
+      sendJson(res, 202, { session: toPublicSessionState(record) });
+      return true;
+    }
+
+    // POST /api/booth/email — Authorized session-bound HD photo delivery via Google SMTP (Nodemailer)
+    // Strictly rejects arbitrary subject/html/attachment payloads; NEVER acts as an open SMTP relay.
+    if (req.method === 'POST' && pathname === '/api/booth/email') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const sessionId = sanitizeSessionId(body.sessionId);
+      const validEmail = validateRecipientEmail(body.email);
+
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid sessionId.' });
+        return true;
+      }
+      if (!validEmail) {
+        sendJson(res, 400, { error: 'Please enter a valid email address.' });
+        return true;
+      }
+
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found or expired.' });
+        return true;
+      }
+
+      // Enforce per-session authorization so customer photos can NEVER be mixed or relayed
+      const token = getHeaderSessionToken(req);
+      if (!verifySessionToken(record, token)) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+
+      // Prevent duplicate email sends: check both active status AND confirmed prior SMTP acceptance!
+      if (
+        record.emailJob.status === 'sending' ||
+        (record.emailJob.status === 'sent' && record.emailJob.smtpAccepted === true) ||
+        Boolean(record.emailJob.smtpAccepted && record.emailJob.messageId)
+      ) {
+        sendJson(res, 200, {
+          deduplicated: true,
+          session: toPublicSessionState(record),
+        });
+        return true;
+      }
+
+      const sessionDir = getSessionDir(sessionId);
+      const digitalPath = path.join(sessionDir, 'digital.png');
+      if (!fs.existsSync(digitalPath)) {
+        sendJson(res, 410, { error: 'Original HD digital photo is no longer available.' });
+        return true;
+      }
+
+      // Reset completedParts only if customer corrected recipient address after a previous error
+      if (
+        record.emailJob.recipient &&
+        record.emailJob.recipient.toLowerCase() !== validEmail.toLowerCase()
+      ) {
+        record.emailJob.completedParts = [];
+      }
+
+      record.emailJob.status = 'sending';
+      record.emailJob.recipient = validEmail;
+      record.emailJob.smtpAccepted = false;
+      record.emailJob.error = null;
+      record.emailJob.updatedAt = Date.now();
+      persistSession(record);
+
+      try {
+        const pngBuffer = fs.readFileSync(digitalPath);
+
+        // Load lightweight inline preview of final framed strip (if stored for this session)
+        let framedPreview = null;
+        if (record.framedPreview?.file) {
+          const fp = path.join(sessionDir, record.framedPreview.file);
+          if (fs.existsSync(fp)) {
+            framedPreview = {
+              buffer: fs.readFileSync(fp),
+              width: record.framedPreview.width || 0,
+              height: record.framedPreview.height || 0,
+            };
+          }
+        }
+
+        // Load all untouched original raw captures & their lightweight inline previews from THIS session only
+        const originalsDir = path.join(sessionDir, 'originals');
+        const previewsDir = path.join(sessionDir, 'previews');
+        const originals = [];
+        if (Array.isArray(record.originals)) {
+          for (const meta of record.originals) {
+            const origPath = path.join(originalsDir, meta.filename);
+            if (!fs.existsSync(origPath)) continue;
+            let previewBuffer = null;
+            if (meta.previewFile) {
+              const pPath = path.join(previewsDir, meta.previewFile);
+              if (fs.existsSync(pPath)) {
+                previewBuffer = fs.readFileSync(pPath);
+              }
+            }
+            originals.push({
+              index: meta.index,
+              filename: meta.filename,
+              buffer: fs.readFileSync(origPath),
+              previewBuffer,
+            });
+          }
+        }
+
+        const receipt = await sendSessionDigitalPhoto({
+          to: validEmail,
+          pngBuffer,
+          framedPreview,
+          originals,
+          frameName: record.frameName,
+          sessionId,
+          alreadySentParts: Array.isArray(record.emailJob.completedParts)
+            ? record.emailJob.completedParts
+            : [],
+        });
+
+        // Mark sent ONLY after Google SMTP explicitly accepted the target recipient
+        record.emailJob.status = 'sent';
+        record.emailJob.deliveryMode = 'smtp';
+        record.emailJob.smtpAccepted = true;
+        record.emailJob.messageId = receipt.messageId;
+        record.emailJob.messageIds = receipt.messageIds || [];
+        record.emailJob.accepted = receipt.accepted;
+        record.emailJob.rejected = receipt.rejected;
+        record.emailJob.smtpResponse = receipt.smtpResponse;
+        record.emailJob.envelopeFrom = receipt.envelopeFrom;
+        record.emailJob.envelopeTo = receipt.envelopeTo;
+        record.emailJob.attachmentFilename = receipt.attachmentFilename;
+        record.emailJob.attachmentSize = receipt.attachmentSize;
+        record.emailJob.attachments = receipt.attachments || [];
+        record.emailJob.originalCount = receipt.originalCount ?? originals.length;
+        record.emailJob.partCount = receipt.partCount ?? 1;
+        record.emailJob.completedParts = receipt.completedParts || [1];
+        record.emailJob.sentAt = Date.now();
+        record.emailJob.updatedAt = Date.now();
+        persistSession(record);
+
+        sendJson(res, 200, {
+          deduplicated: false,
+          session: toPublicSessionState(record),
+        });
+      } catch (err) {
+        record.emailJob.status = 'error';
+        record.emailJob.smtpAccepted = false;
+        if (Array.isArray(err?.completedParts)) {
+          record.emailJob.completedParts = err.completedParts;
+        }
+        record.emailJob.error = err instanceof Error ? err.message : 'Failed to send email.';
+        record.emailJob.updatedAt = Date.now();
+        persistSession(record);
+
+        const httpStatus = err?.statusCode === 429 ? 429 : 502;
+        if (httpStatus === 429 && err?.retryAfterSec) {
+          res.setHeader('Retry-After', String(err.retryAfterSec));
+        }
+        sendJson(res, httpStatus, {
+          error: record.emailJob.error,
+          session: toPublicSessionState(record),
+        });
+      }
+      return true;
+    }
+
+    // GET /api/booth/session/:id — Poll authorized session's independent print & email status
+    const sessionGetMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)$/.exec(pathname);
+    if (req.method === 'GET' && sessionGetMatch) {
+      const sessionId = sanitizeSessionId(sessionGetMatch[1]);
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid sessionId.' });
+        return true;
+      }
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found.' });
+        return true;
+      }
+      const token = getHeaderSessionToken(req);
+      if (!verifySessionToken(record, token)) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+      sendJson(res, 200, { session: toPublicSessionState(record) });
+      return true;
+    }
+
+    // POST /api/booth/session/:id/close — Mark customer UI finished (never cancels active print/email)
+    const sessionCloseMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/close$/.exec(pathname);
+    if (req.method === 'POST' && sessionCloseMatch) {
+      const sessionId = sanitizeSessionId(sessionCloseMatch[1]);
+      const record = sessionId ? loadSession(sessionId) : null;
+      if (record && verifySessionToken(record, getHeaderSessionToken(req))) {
+        record.customerClosed = true;
+        record.customerClosedAt = Date.now();
+        persistSession(record);
+      }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    sendJson(res, 404, { error: 'Unknown booth API endpoint.' });
+    return true;
+  } catch (err) {
+    sendJson(res, 500, {
+      error: err instanceof Error ? err.message : 'Internal booth service error.',
+    });
+    return true;
+  }
+}
+
+const isDirectRun =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+
+if (isDirectRun) {
+  const port = Number(process.env.BOOTH_SERVICE_PORT || 4175);
+  const server = http.createServer((req, res) => {
+    void handleBoothApiRequest(req, res).then((handled) => {
+      if (!handled) {
+        sendJson(res, 404, { error: 'Not found' });
+      }
+    });
+  });
+  server.listen(port, '127.0.0.1', () => {
+    console.log(
+      `[booth-service] Silent Print & Google SMTP Email Service running on http://127.0.0.1:${port}`,
+    );
+  });
+}
