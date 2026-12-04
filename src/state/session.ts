@@ -9,6 +9,16 @@ import {
   type EmailJobState,
   type PrintJobState,
 } from '../features/delivery/types';
+import {
+  INITIAL_LIVE_VIDEO_JOB,
+  collectUrlsFromLiveMap,
+  collectUrlsFromRecording,
+  revokeFullSessionRecordingUrls,
+  revokeLivePhotosMapUrls,
+  type FullSessionLiveRecording,
+  type LiveVideoJobState,
+  type SlotLivePhoto,
+} from '../features/livePhoto/types';
 import type {
   CapturedPhoto,
   CaptureMode,
@@ -22,12 +32,13 @@ import type {
   TimerSeconds,
 } from '../types/frame';
 
-const FAVORITES_KEY = 'blockphoto:favorites:v1';
-const PREFS_KEY = 'blockphoto:prefs:v2';
+const FAVORITES_KEY = 'cekreklabs:favorites:v1';
+const PREFS_KEY = 'cekreklabs:prefs:v2';
 
 interface EditorSnapshot {
   selectedFrameId: string | null;
   photos: Record<number, CapturedPhoto>;
+  livePhotos: Record<number, SlotLivePhoto>;
   crops: Record<number, CropTransform>;
   filter: PhotoFilterId;
   filterIntensity: number;
@@ -97,6 +108,12 @@ export interface SessionState {
   phase: SessionPhase;
   selectedFrameId: string | null;
   photos: Record<number, CapturedPhoto>;
+  livePhotos: Record<number, SlotLivePhoto>;
+  /** Full continuous chronological raw session recording (never overwritten by single-slot retakes) */
+  rawSessionRecording: FullSessionLiveRecording | null;
+  /** Separate retake clips per slot so retakes update framed MP4 without falsifying raw session chronology */
+  retakeLiveRecordings: Record<number, FullSessionLiveRecording>;
+  livePhotoEnabled: boolean;
   crops: Record<number, CropTransform>;
   activeSlot: number;
   retakeSlot: number | null;
@@ -128,12 +145,18 @@ export interface SessionState {
 
   printJob: PrintJobState;
   emailJob: EmailJobState;
+  liveVideoJob: LiveVideoJobState;
 
   // Actions
   setPhase: (phase: SessionPhase) => void;
   setSessionToken: (token: string | null) => void;
   setPrintJob: (partial: Partial<PrintJobState>) => void;
   setEmailJob: (partial: Partial<EmailJobState>) => void;
+  setLiveVideoJob: (partial: Partial<LiveVideoJobState>) => void;
+  setLivePhotoEnabled: (enabled: boolean) => void;
+  setLivePhotoForSlot: (slotIndex: number, clip: SlotLivePhoto | null) => void;
+  setRawSessionRecording: (recording: FullSessionLiveRecording | null) => void;
+  setRetakeLiveRecording: (slotIndex: number, recording: FullSessionLiveRecording | null) => void;
   markEmailSkipped: () => void;
   selectFrame: (frameId: string | null) => void;
   switchCompatibleFrame: (frameId: string) => boolean;
@@ -193,6 +216,7 @@ function createSnapshot(state: SessionState): EditorSnapshot {
   return {
     selectedFrameId: state.selectedFrameId,
     photos: { ...state.photos },
+    livePhotos: { ...state.livePhotos },
     crops: Object.fromEntries(
       Object.entries(state.crops).map(([k, v]) => [Number(k), { ...v }]),
     ),
@@ -236,11 +260,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   phase: 'home',
   selectedFrameId: null,
   photos: {},
+  livePhotos: {},
+  rawSessionRecording: null,
+  retakeLiveRecordings: {},
+  livePhotoEnabled: true,
   crops: {},
   activeSlot: 0,
   retakeSlot: null,
 
-  timerSeconds: 3,
+  timerSeconds: 5,
   captureMode: 'auto',
   filter: 'normal',
   filterIntensity: 100,
@@ -267,6 +295,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   printJob: { ...INITIAL_PRINT_JOB },
   emailJob: { ...INITIAL_EMAIL_JOB },
+  liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
 
   setPhase: (phase) => set({ phase }),
   setSessionToken: (sessionToken) => set({ sessionToken }),
@@ -280,6 +309,76 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set((state) => ({
       emailJob: { ...state.emailJob, ...partial, updatedAt: partial.updatedAt ?? Date.now() },
     })),
+
+  setLiveVideoJob: (partial) =>
+    set((state) => ({
+      liveVideoJob: {
+        ...state.liveVideoJob,
+        ...partial,
+        updatedAt: partial.updatedAt ?? Date.now(),
+      },
+    })),
+
+  setLivePhotoEnabled: (livePhotoEnabled) => set({ livePhotoEnabled }),
+
+  setLivePhotoForSlot: (slotIndex, clip) => {
+    const state = get();
+    const prev = state.livePhotos[slotIndex];
+    if (prev && prev !== clip) {
+      // Only revoke object URLs that are not referenced by rawSessionRecording, retakes, or undo/redo snapshots
+      const referenced = new Set<string>();
+      collectUrlsFromRecording(state.rawSessionRecording, referenced);
+      for (const r of Object.values(state.retakeLiveRecordings)) {
+        collectUrlsFromRecording(r, referenced);
+      }
+      for (const snap of [...state.undoStack, ...state.redoStack]) {
+        collectUrlsFromLiveMap(snap.livePhotos, referenced);
+      }
+      revokeLivePhotosMapUrls({ [slotIndex]: prev }, referenced);
+    }
+    set((s) => {
+      const next = { ...s.livePhotos };
+      if (clip) {
+        next[slotIndex] = { ...clip, slotId: slotIndex };
+      } else {
+        delete next[slotIndex];
+      }
+      return { livePhotos: next };
+    });
+  },
+
+  setRawSessionRecording: (recording) => {
+    const state = get();
+    const prev = state.rawSessionRecording;
+    if (prev && prev !== recording) {
+      const keep = new Set<string>();
+      collectUrlsFromRecording(recording, keep);
+      collectUrlsFromLiveMap(state.livePhotos, keep);
+      for (const snap of [...state.undoStack, ...state.redoStack]) {
+        collectUrlsFromLiveMap(snap.livePhotos, keep);
+      }
+      revokeFullSessionRecordingUrls(prev, keep);
+    }
+    set({ rawSessionRecording: recording });
+  },
+
+  setRetakeLiveRecording: (slotIndex, recording) => {
+    const state = get();
+    const prev = state.retakeLiveRecordings[slotIndex];
+    if (prev && prev !== recording) {
+      const keep = new Set<string>();
+      collectUrlsFromRecording(state.rawSessionRecording, keep);
+      collectUrlsFromRecording(recording, keep);
+      collectUrlsFromLiveMap(state.livePhotos, keep);
+      revokeFullSessionRecordingUrls(prev, keep);
+    }
+    set((s) => {
+      const next = { ...s.retakeLiveRecordings };
+      if (recording) next[slotIndex] = recording;
+      else delete next[slotIndex];
+      return { retakeLiveRecordings: next };
+    });
+  },
 
   markEmailSkipped: () =>
     set((state) => ({
@@ -299,12 +398,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (prev.exportObjectUrl && typeof URL.revokeObjectURL === 'function') {
       URL.revokeObjectURL(prev.exportObjectUrl);
     }
+    revokeFullSessionRecordingUrls(prev.rawSessionRecording);
+    for (const r of Object.values(prev.retakeLiveRecordings)) {
+      revokeFullSessionRecordingUrls(r);
+    }
+    revokeLivePhotosMapUrls(prev.livePhotos);
+    for (const snap of [...prev.undoStack, ...prev.redoStack]) {
+      revokeLivePhotosMapUrls(snap.livePhotos);
+    }
     set({
       sessionId: generateUniqueSessionId(),
       sessionToken: null,
       selectedFrameId: frameId,
       phase: frameId ? 'frameSelected' : 'browsing',
       photos: {},
+      livePhotos: {},
+      rawSessionRecording: null,
+      retakeLiveRecordings: {},
       crops: {},
       slotFilters: {},
       filter: 'normal',
@@ -322,6 +432,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       exportError: null,
       printJob: { ...INITIAL_PRINT_JOB },
       emailJob: { ...INITIAL_EMAIL_JOB },
+      liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
     });
   },
 
@@ -359,12 +470,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const snap = createSnapshot(state);
 
     const nextPhotos: Record<number, CapturedPhoto> = {};
+    const nextLivePhotos: Record<number, SlotLivePhoto> = {};
     const nextSlotFilters: Record<number, SlotFilterConfig> = {};
     const nextSlotAdjustments: Record<number, PhotoAdjustments> = {};
     const limit = strategy === 'keep-first' ? next.slots.length : Math.min(current.slots.length, next.slots.length);
 
     for (let i = 0; i < limit; i++) {
       if (state.photos[i]) nextPhotos[i] = state.photos[i];
+      if (state.livePhotos[i]) nextLivePhotos[i] = { ...state.livePhotos[i], slotId: i };
       if (state.slotFilters[i]) nextSlotFilters[i] = { ...state.slotFilters[i] };
       if (state.slotAdjustments[i]) nextSlotAdjustments[i] = { ...state.slotAdjustments[i] };
     }
@@ -372,6 +485,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     set({
       selectedFrameId: frameId,
       photos: nextPhotos,
+      livePhotos: nextLivePhotos,
       crops: {},
       slotFilters: nextSlotFilters,
       slotAdjustments: nextSlotAdjustments,
@@ -605,12 +719,19 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   removePhotoForSlot: (slotIndex) => {
     set((state) => {
       const nextPhotos = { ...state.photos };
+      const nextLivePhotos = { ...state.livePhotos };
       const nextCrops = { ...state.crops };
       const nextSlotFilters = { ...state.slotFilters };
       delete nextPhotos[slotIndex];
+      delete nextLivePhotos[slotIndex];
       delete nextCrops[slotIndex];
       delete nextSlotFilters[slotIndex];
-      return { photos: nextPhotos, crops: nextCrops, slotFilters: nextSlotFilters };
+      return {
+        photos: nextPhotos,
+        livePhotos: nextLivePhotos,
+        crops: nextCrops,
+        slotFilters: nextSlotFilters,
+      };
     });
   },
 
@@ -619,6 +740,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const state = get();
     const snap = createSnapshot(state);
     const nextPhotos = { ...state.photos };
+    const nextLivePhotos = { ...state.livePhotos };
     const nextCrops = { ...state.crops };
     const nextSlotFilters = { ...state.slotFilters };
 
@@ -628,6 +750,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     else delete nextPhotos[slotA];
     if (photoA) nextPhotos[slotB] = photoA;
     else delete nextPhotos[slotB];
+
+    const liveA = nextLivePhotos[slotA];
+    const liveB = nextLivePhotos[slotB];
+    if (liveB) nextLivePhotos[slotA] = { ...liveB, slotId: slotA };
+    else delete nextLivePhotos[slotA];
+    if (liveA) nextLivePhotos[slotB] = { ...liveA, slotId: slotB };
+    else delete nextLivePhotos[slotB];
 
     const cropA = nextCrops[slotA] ?? { ...DEFAULT_CROP };
     const cropB = nextCrops[slotB] ?? { ...DEFAULT_CROP };
@@ -651,6 +780,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     set({
       photos: nextPhotos,
+      livePhotos: nextLivePhotos,
       crops: nextCrops,
       slotFilters: nextSlotFilters,
       slotAdjustments: nextSlotAdjustments,
@@ -860,8 +990,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   clearPhotos: () => {
+    const prev = get();
+    revokeFullSessionRecordingUrls(prev.rawSessionRecording);
+    for (const r of Object.values(prev.retakeLiveRecordings)) {
+      revokeFullSessionRecordingUrls(r);
+    }
+    revokeLivePhotosMapUrls(prev.livePhotos);
     set({
       photos: {},
+      livePhotos: {},
+      rawSessionRecording: null,
+      retakeLiveRecordings: {},
       crops: {},
       slotFilters: {},
       adjustments: { ...DEFAULT_ADJUSTMENTS },
@@ -869,13 +1008,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       activeSlot: 0,
       retakeSlot: null,
       countdownValue: null,
+      liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
     });
   },
 
   resetSession: () => {
-    const prevUrl = get().exportObjectUrl;
-    if (prevUrl && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(prevUrl);
+    const prev = get();
+    if (prev.exportObjectUrl && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(prev.exportObjectUrl);
+    }
+    revokeFullSessionRecordingUrls(prev.rawSessionRecording);
+    for (const r of Object.values(prev.retakeLiveRecordings)) {
+      revokeFullSessionRecordingUrls(r);
+    }
+    revokeLivePhotosMapUrls(prev.livePhotos);
+    for (const snap of [...prev.undoStack, ...prev.redoStack]) {
+      revokeLivePhotosMapUrls(snap.livePhotos);
     }
     set({
       sessionId: generateUniqueSessionId(),
@@ -883,6 +1031,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       phase: 'home',
       selectedFrameId: null,
       photos: {},
+      livePhotos: {},
+      rawSessionRecording: null,
+      retakeLiveRecordings: {},
       crops: {},
       slotFilters: {},
       filter: 'normal',
@@ -902,6 +1053,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       cameraError: null,
       printJob: { ...INITIAL_PRINT_JOB },
       emailJob: { ...INITIAL_EMAIL_JOB },
+      liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
     });
   },
 }));

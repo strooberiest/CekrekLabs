@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Loader2, Mail, RotateCcw, Send } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Film, Loader2, Mail, RotateCcw, Send } from 'lucide-react';
 import { BrickButton } from '../components/brick-system';
 import { PrintStatusBadge } from '../features/delivery/components/PrintStatusBadge';
 import {
@@ -10,6 +10,7 @@ import {
   sendDigitalPhotoEmail,
 } from '../features/delivery/boothApi';
 import { getFrameById } from '../features/frames/manifest';
+import { waitForActiveLiveVideoJob } from '../features/livePhoto/liveVideoJobManager';
 import { useSessionStore } from '../state/session';
 import { playBrickSnap } from '../utils/sound';
 import { id, translateCustomerError } from '../i18n';
@@ -23,6 +24,7 @@ export const SendPhotoPage: React.FC = () => {
   const exportObjectUrl = useSessionStore((s) => s.exportObjectUrl);
   const printJob = useSessionStore((s) => s.printJob);
   const emailJob = useSessionStore((s) => s.emailJob);
+  const liveVideoJob = useSessionStore((s) => s.liveVideoJob);
   const soundEnabled = useSessionStore((s) => s.soundEnabled);
 
   const setPhase = useSessionStore((s) => s.setPhase);
@@ -79,6 +81,10 @@ export const SendPhotoPage: React.FC = () => {
   const isSending = emailJob.status === 'sending';
   const alreadySent = emailJob.status === 'sent';
   const isFailed = emailJob.status === 'error';
+  const isLiveVideoBusy =
+    liveVideoJob.status === 'rendering' ||
+    liveVideoJob.status === 'encoding' ||
+    liveVideoJob.status === 'uploading';
 
   const submitEmail = async () => {
     if (sendingLockRef.current || isSending || alreadySent) {
@@ -108,6 +114,18 @@ export const SendPhotoPage: React.FC = () => {
           await new Promise((r) => window.setTimeout(r, 150));
           token = useSessionStore.getState().sessionToken;
         }
+      }
+
+      // If background HD MP4 Live Photo encoding is still running, wait cleanly so
+      // cekreklabs-live-framed.mp4 and cekreklabs-live-raw.mp4 join the email delivery.
+      // If video processing fails or times out, proceed seamlessly with HD still photo & originals.
+      const currentLiveStatus = useSessionStore.getState().liveVideoJob.status;
+      if (
+        currentLiveStatus === 'rendering' ||
+        currentLiveStatus === 'encoding' ||
+        currentLiveStatus === 'uploading'
+      ) {
+        await waitForActiveLiveVideoJob(sessionId, 45000);
       }
 
       // Sends ONLY email via Google SMTP; NEVER re-prints the photo!
@@ -164,7 +182,7 @@ export const SendPhotoPage: React.FC = () => {
   return (
     <main className="relative z-10 flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-6 sm:px-8">
       <div className="flex w-full max-w-5xl flex-col gap-5">
-        {/* Compact Top Brand Bar: blockphoto LEGO brick logo + Compact Print Status Indicator */}
+        {/* Compact Top Brand Bar: CekrekLabs LEGO brick logo + Compact Print Status Indicator */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div
             style={{
@@ -178,7 +196,7 @@ export const SendPhotoPage: React.FC = () => {
               <span className="h-2.5 w-2.5 rounded-full bg-[#FFCC13] shadow-[inset_1px_1px_1px_rgba(255,255,255,0.7),1px_1px_2px_rgba(150,110,0,0.6)]" />
               <span className="h-2.5 w-2.5 rounded-full bg-[#FFCC13] shadow-[inset_1px_1px_1px_rgba(255,255,255,0.7),1px_1px_2px_rgba(150,110,0,0.6)]" />
             </span>
-            <span>BLOCKPHOTO</span>
+            <span>{id.navbar.brand}</span>
           </div>
 
           <PrintStatusBadge printJob={printJob} onOperatorRetry={handleOperatorRetry} />
@@ -261,6 +279,46 @@ export const SendPhotoPage: React.FC = () => {
                 </div>
               </label>
 
+              {/* Compact Live Photo HD MP4 Background Status (only shown when Live Photo was recorded) */}
+              {isLiveVideoBusy && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="live-video-status-badge"
+                  data-live-status={liveVideoJob.status}
+                  className="inline-flex items-center gap-2 bg-[#043C5E]/90 px-3 py-1.5 text-[11px] font-bold text-[#CBE6FA]"
+                >
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#FFCC13]" />
+                  <span>{id.sendPhoto.liveVideoPreparing}</span>
+                </div>
+              )}
+
+              {liveVideoJob.status === 'ready' && !alreadySent && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="live-video-status-badge"
+                  data-live-status="ready"
+                  className="inline-flex items-center gap-2 bg-[#043C5E]/90 px-3 py-1.5 text-[11px] font-bold text-[#9EF09D]"
+                >
+                  <Film className="h-3.5 w-3.5 shrink-0" />
+                  <span>{id.sendPhoto.liveVideoReady}</span>
+                </div>
+              )}
+
+              {liveVideoJob.status === 'error' && !alreadySent && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="live-video-status-badge"
+                  data-live-status="error"
+                  className="inline-flex items-center gap-2 bg-[#5A3408]/90 px-3 py-1.5 text-[11px] font-bold text-[#FFE673]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{id.sendPhoto.liveVideoFailed}</span>
+                </div>
+              )}
+
               {/* Explicit Email Delivery Status: Sending / Sent / Failed */}
               {isSending && (
                 <div
@@ -270,7 +328,11 @@ export const SendPhotoPage: React.FC = () => {
                   className="inline-flex items-center gap-2 bg-[#043C5E] px-3.5 py-2 text-xs font-extrabold text-[#FFE673]"
                 >
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>{id.sendPhoto.sendingStatus(emailJob.recipient ?? emailInput.trim())}</span>
+                  <span>
+                    {isLiveVideoBusy
+                      ? id.sendPhoto.sendingWithVideoStatus(emailJob.recipient ?? emailInput.trim())
+                      : id.sendPhoto.sendingStatus(emailJob.recipient ?? emailInput.trim())}
+                  </span>
                 </div>
               )}
 

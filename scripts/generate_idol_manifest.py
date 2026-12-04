@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-blockphoto — Dynamic Idol Manifest Generator.
+CekrekLabs — Dynamic Idol Manifest Generator.
 Runs import_all_idols() and writes public/idols/manifest.json containing ONLY
 groups and members that have at least one valid transparent PNG pose.
 """

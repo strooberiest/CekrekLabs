@@ -141,6 +141,121 @@ export async function retryPrintAsOperator(params: {
   return data.session;
 }
 
+export interface SlotVideoWindowPayload {
+  slotId: number;
+  startTimeMs: number;
+  endTimeMs: number;
+  retakeVideoBase64?: string | null;
+  retakeMimeType?: string | null;
+}
+
+export interface UploadRawSessionVideoPayload {
+  sessionId: string;
+  sessionToken?: string | null;
+  videoBase64: string;
+  videoMimeType: string;
+  mirrored: boolean;
+  durationMs: number;
+  cameraWidth: number;
+  cameraHeight: number;
+  cameraFps: number;
+  slotWindows: SlotVideoWindowPayload[];
+}
+
+export interface UploadRawSessionVideoResponse {
+  session: BoothRemoteSession;
+  ffmpegAvailable: boolean;
+  sourceFps?: number;
+  slotFrames: Record<number, string[]>;
+}
+
+export async function uploadSessionRawVideo(
+  payload: UploadRawSessionVideoPayload,
+): Promise<UploadRawSessionVideoResponse> {
+  const res = await fetch(
+    `/api/booth/session/${encodeURIComponent(payload.sessionId)}/raw-video`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(payload.sessionToken),
+      body: JSON.stringify({
+        videoBase64: payload.videoBase64,
+        videoMimeType: payload.videoMimeType,
+        mirrored: payload.mirrored,
+        durationMs: payload.durationMs,
+        cameraWidth: payload.cameraWidth,
+        cameraHeight: payload.cameraHeight,
+        cameraFps: payload.cameraFps,
+        slotWindows: payload.slotWindows,
+      }),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<UploadRawSessionVideoResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Raw video upload returned HTTP ${res.status}.`);
+  }
+  return {
+    session: data.session,
+    ffmpegAvailable: Boolean(data.ffmpegAvailable),
+    sourceFps: data.sourceFps,
+    slotFrames: data.slotFrames ?? {},
+  };
+}
+
+export async function fetchSessionSlotFrameBlob(
+  sessionId: string,
+  slotId: number,
+  filename: string,
+  sessionToken?: string | null,
+): Promise<Blob | null> {
+  const headers: Record<string, string> = {};
+  if (sessionToken) {
+    headers['X-Booth-Session-Token'] = sessionToken;
+  }
+  const res = await fetch(
+    `/api/booth/session/${encodeURIComponent(sessionId)}/slot-frame/${slotId}/${encodeURIComponent(filename)}`,
+    {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    },
+  );
+  if (!res.ok) return null;
+  return res.blob();
+}
+
+export async function uploadSessionFramedFrames(payload: {
+  sessionId: string;
+  sessionToken?: string | null;
+  framesBase64: string[];
+  fps: number;
+  width: number;
+  height: number;
+}): Promise<{ session: BoothRemoteSession }> {
+  const res = await fetch(
+    `/api/booth/session/${encodeURIComponent(payload.sessionId)}/framed-frames`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(payload.sessionToken),
+      body: JSON.stringify({
+        framesBase64: payload.framesBase64,
+        fps: payload.fps,
+        width: payload.width,
+        height: payload.height,
+      }),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Framed MP4 encoding returned HTTP ${res.status}.`);
+  }
+  return { session: data.session };
+}
+
 export async function notifySessionClosed(
   sessionId: string,
   sessionToken?: string | null,

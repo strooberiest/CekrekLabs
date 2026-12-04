@@ -75,7 +75,7 @@ async function main() {
   const targetArg = args.find((a) => !a.startsWith('--'));
   const recipient = targetArg || cfg.user;
 
-  console.log('=== blockphoto Google SMTP Test (Nodemailer) ===');
+  console.log('=== CekrekLabs Google SMTP Test (Nodemailer) ===');
   console.log(`SMTP_HOST       : ${cfg.host}`);
   console.log(`SMTP_PORT       : ${cfg.port} (secure=${cfg.secure})`);
   console.log(`SMTP_USER       : ${cfg.user}`);
@@ -110,7 +110,7 @@ async function main() {
   }
 
   console.log(
-    `\n2) Sending CekrekLabs 3-shot synthetic test email ("Fotomu dari blockphoto sudah siap!") with 4 inline CID previews + 4 HD attachments to ${validRecipient}...`,
+    `\n2) Sending CekrekLabs 3-shot synthetic test email ("Hasil fotomu dari CekrekLabs sudah siap!") with 4 inline CID previews + 4 HD attachments to ${validRecipient}...`,
   );
   const sampleStrip = makeSampleLegoPng(360, 1080, [255, 204, 19], [8, 114, 190]);
   const sampleOrig1 = makeSampleLegoPng(480, 360, [229, 36, 32], [255, 204, 19]);

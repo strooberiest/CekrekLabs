@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-blockphoto — Automatic Idol Asset Importer & Background Remover.
+CekrekLabs — Automatic Idol Asset Importer & Background Remover.
 Scans:
   - assets/raw-idols/<GROUP>/<MEMBER>/*.{png,jpg,jpeg,webp}
   - assets/raw-idols/<SOLO_IDOL>/*.{png,jpg,jpeg,webp}

@@ -1,6 +1,6 @@
 /**
- * Centralized Bahasa Indonesia localization dictionary for blockphoto (id-ID).
- * Style: natural, modern, santai, ramah, playful — sesuai identitas photobox blockphoto.
+ * Centralized Bahasa Indonesia localization dictionary for CekrekLabs (id-ID).
+ * Style: natural, modern, santai, ramah, playful — sesuai identitas photobox CekrekLabs.
  */
 export const DEFAULT_LOCALE = 'id-ID' as const;
 
@@ -77,10 +77,14 @@ export function getFilterCategoryLabel(id: string, fallback?: string): string {
 
 export const id = {
   meta: {
-    brand: 'BLOCKPHOTO',
-    title: 'blockphoto — Abadikan momenmu, satu jepretan setiap saat.',
+    brand: 'CEKREKLABS',
+    name: 'CekrekLabs',
+    tagline: 'Abadikan Momenmu!',
+    title: 'CekrekLabs — Abadikan Momenmu!',
     description:
-      'blockphoto — Photobox bertema balok LEGO. Pilih bingkai favoritmu, berpose bareng teman atau Idol, hias dengan stiker dan filter, lalu cetak & kirim foto HD langsung ke emailmu.',
+      'CekrekLabs — Abadikan Momenmu! Photobox bertema balok LEGO. Pilih bingkai favoritmu, berpose bareng teman atau Idol, hias dengan stiker dan filter, lalu cetak & kirim foto HD serta video Live Photo MP4 langsung ke emailmu.',
+    copyright: (year: number = new Date().getFullYear()) =>
+      `© ${year} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
   },
 
   common: {
@@ -100,7 +104,7 @@ export const id = {
     shots: (n: number) => `${n} Jepretan`,
     slots: (n: number) => `${n} Slot`,
     errorBoundaryTitle: 'Ups, ada balok yang terlepas!',
-    reloadApp: 'Muat Ulang blockphoto',
+    reloadApp: 'Muat Ulang CekrekLabs',
     webglContextLost:
       'Tampilan 3D sempat terganggu. Beralih ke mode ringan — semua fitur Photobox tetap berjalan normal.',
     webglUnavailable:
@@ -113,7 +117,7 @@ export const id = {
 
   navbar: {
     ariaPrimary: 'Navigasi utama',
-    brand: 'BLOCKPHOTO',
+    brand: 'CEKREKLABS',
     frames: 'BINGKAI',
     howItWorks: 'CARA PAKAI',
     howItWorksFull: 'CARA PENGGUNAAN',
@@ -232,6 +236,18 @@ export const id = {
     mirrorOffAria: 'Mirror nonaktif',
     mirrorOnTitle: 'Mirror sedang aktif (klik untuk mematikan)',
     mirrorOffTitle: 'Mirror sedang mati (klik untuk mengaktifkan)',
+    livePhoto: 'Live Photo',
+    livePhotoOn: 'ON',
+    livePhotoOff: 'OFF',
+    livePhotoOnAria: 'Live Photo aktif — klik untuk menonaktifkan',
+    livePhotoOffAria: 'Live Photo nonaktif — klik untuk mengaktifkan',
+    livePhotoOnTitle: 'Live Photo aktif: merekam 3 detik gerakan asli (1,5 dtk sebelum & sesudah jepretan)',
+    livePhotoOffTitle: 'Live Photo nonaktif: hanya mengambil foto diam HD',
+    livePhotoInfoOn: 'Gerakan selama sesi direkam untuk Live Photo.',
+    livePhotoInfoOff: 'Rekaman Live Photo dimatikan.',
+    livePhotoDisable: 'Nonaktifkan',
+    livePhotoEnable: 'Aktifkan',
+    livePhotoRecording: 'Merekam Live Photo...',
     snapWithIdol: 'Foto Bareng Idol',
     startingCamera: 'Sebentar, ya... Menyalakan kamera.',
     allowCameraPrompt: 'Izinkan akses kamera untuk mulai berfoto.',
@@ -369,6 +385,13 @@ export const id = {
     zoomSliderAria: 'Slider Zoom pratinjau',
     fitToScreen: 'Pas Layar',
     fitToScreenTitle: 'Kembalikan Zoom ke ukuran layar (100%)',
+    livePlayLabel: 'Live',
+    livePauseLabel: 'Jeda',
+    livePlayAria: 'Putar pratinjau Live Photo',
+    livePauseAria: 'Jeda pratinjau Live Photo',
+    livePlayTitle: 'Lihat gerakan asli Live Photo di dalam bingkai',
+    livePauseTitle: 'Kembali ke pratinjau foto diam',
+    livePlayingBadge: 'LIVE',
     editSlotLabel: 'Atur Foto:',
     cropAndOrder: 'Posisi & Urutan',
     idolTab: 'Idol',
@@ -556,16 +579,21 @@ export const id = {
   },
 
   sendPhoto: {
-    badge: 'Gratis Salinan Foto HD & Asli',
+    badge: 'Gratis Foto HD, Foto Asli & Video MP4',
     title: 'Bawa Pulang Kenanganmu!',
     subtitle:
-      'Masukkan emailmu untuk mendapatkan hasil foto HD lengkap dengan semua foto aslinya — langsung dikirim selagi fotomu dicetak.',
+      'Masukkan emailmu untuk mendapatkan foto final HD dengan bingkai, video Live Photo HD MP4 (bingkai & raw), serta semua foto asli — dikirim selagi fotomu dicetak.',
     previewAlt: (frameName: string) => `Hasil akhir foto strip ${frameName}`,
     emailLabel: 'Alamat Email',
     emailPlaceholder: 'nama@gmail.com',
     emailAria: 'Alamat email',
     invalidEmail: 'Masukkan alamat email yang valid (contoh: nama@gmail.com).',
     sendingStatus: (email: string) => `Sebentar, ya... Mengirim fotomu ke ${email}`,
+    sendingWithVideoStatus: (email: string) =>
+      `Sebentar, ya... Menyiapkan Video Live Photo HD (MP4) & mengirim ke ${email}`,
+    liveVideoPreparing: 'Menyiapkan Video Live Photo HD MP4 (bingkai & raw) di latar belakang...',
+    liveVideoReady: 'Video Live Photo HD MP4 (bingkai & raw) siap dikirim bersama fotomu!',
+    liveVideoFailed: 'Video Live Photo belum dapat dibuat — foto HD & foto asli tetap dikirim.',
     sentStatus: (email: string) => `Fotomu berhasil dikirim ke ${email}! Cek kotak masuk emailmu, ya.`,
     spamNotice: 'Belum menemukan fotomu? Coba cek folder Spam.',
     failedStatus: (reason?: string | null) =>

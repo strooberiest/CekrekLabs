@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Camera,
-  ChevronDown,
-  Clock,
   FlipHorizontal,
   Pause,
   Play,
@@ -22,6 +20,10 @@ import {
   isFrameCompatibleWithIdolOverlay,
 } from '../features/frames/manifest';
 import { useCamera } from '../features/camera/useCamera';
+import {
+  extractSlotSegmentFromRecording,
+  useLivePhotoRecorder,
+} from '../features/livePhoto/useLivePhotoRecorder';
 import { IdolBoothPanel } from '../features/idols/components/IdolBoothPanel';
 import { LiveIdolOverlay } from '../features/idols/components/LiveIdolOverlay';
 import { useIdolManifest } from '../features/idols/hooks/useIdolManifest';
@@ -30,11 +32,10 @@ import { useIdolStore } from '../features/idols/store/idolStore';
 import { isIdolOverlayActive } from '../features/idols/utils/poseAssignment';
 import { areAllSlotsFilled, useSessionStore } from '../state/session';
 import { playBrickSnap, playCountdownTick, playShutterSound } from '../utils/sound';
-import type { CapturedPhoto, TimerSeconds } from '../types/frame';
+import type { CapturedPhoto } from '../types/frame';
 import { id } from '../i18n';
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
-const TIMER_OPTIONS: TimerSeconds[] = [3, 5, 10];
 
 function readFileAsPhoto(file: File): Promise<CapturedPhoto> {
   return new Promise((resolve, reject) => {
@@ -78,25 +79,29 @@ export const BoothPage: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraStageRef = useRef<HTMLDivElement | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
-  const timerDropdownRef = useRef<HTMLDivElement | null>(null);
   const autoAttemptedRef = useRef(false);
 
   useIdolManifest();
 
+  const sessionId = useSessionStore((s) => s.sessionId);
   const selectedFrameId = useSessionStore((s) => s.selectedFrameId);
   const photos = useSessionStore((s) => s.photos);
   const crops = useSessionStore((s) => s.crops);
   const timerSeconds = useSessionStore((s) => s.timerSeconds);
   const mirror = useSessionStore((s) => s.mirror);
+  const livePhotoEnabled = useSessionStore((s) => s.livePhotoEnabled);
   const soundEnabled = useSessionStore((s) => s.soundEnabled);
   const retakeSlot = useSessionStore((s) => s.retakeSlot);
   const countdownValue = useSessionStore((s) => s.countdownValue);
 
   const setPhase = useSessionStore((s) => s.setPhase);
-  const setTimerSeconds = useSessionStore((s) => s.setTimerSeconds);
   const setMirror = useSessionStore((s) => s.setMirror);
+  const setLivePhotoEnabled = useSessionStore((s) => s.setLivePhotoEnabled);
   const setCountdownValue = useSessionStore((s) => s.setCountdownValue);
   const setPhotoForSlot = useSessionStore((s) => s.setPhotoForSlot);
+  const setLivePhotoForSlot = useSessionStore((s) => s.setLivePhotoForSlot);
+  const setRawSessionRecording = useSessionStore((s) => s.setRawSessionRecording);
+  const setRetakeLiveRecording = useSessionStore((s) => s.setRetakeLiveRecording);
   const setRetakeSlot = useSessionStore((s) => s.setRetakeSlot);
   const clearPhotos = useSessionStore((s) => s.clearPhotos);
 
@@ -131,6 +136,8 @@ export const BoothPage: React.FC = () => {
 
   const {
     videoRef,
+    streamRef,
+    cameraSettings,
     isReady,
     isLoading,
     error: cameraError,
@@ -141,11 +148,20 @@ export const BoothPage: React.FC = () => {
     capturePhoto,
   } = useCamera();
 
+  const {
+    isRecording: isSessionRecording,
+    startSessionRecording,
+    markShotTimestamp,
+    pauseRecording,
+    resumeRecording,
+    finishSessionRecording,
+    stopAndDiscard: stopLiveRecorder,
+  } = useLivePhotoRecorder(videoRef);
+
   const [sessionRunning, setSessionRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [timerMenuOpen, setTimerMenuOpen] = useState(false);
   const [idolPanelOpen, setIdolPanelOpen] = useState(false);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number>(0);
   const [capturingSlotIdx, setCapturingSlotIdx] = useState<number | null>(null);
@@ -156,6 +172,7 @@ export const BoothPage: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const betweenTimerRef = useRef<number | null>(null);
   const capturingLockRef = useRef(false);
+  const liveRecordingActiveRef = useRef(false);
   const startCountdownRef = useRef<(slotIndex: number) => void>(() => undefined);
 
   useEffect(() => {
@@ -174,25 +191,6 @@ export const BoothPage: React.FC = () => {
       void enableCamera();
     }
   }, [enableCamera, frame]);
-
-  // Close timer dropdown on outside click or Escape
-  useEffect(() => {
-    if (!timerMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (timerDropdownRef.current && !timerDropdownRef.current.contains(e.target as Node)) {
-        setTimerMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTimerMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [timerMenuOpen]);
 
   // Measure right preview panel so live frame fills maximum height/width cleanly without distortion
   useEffect(() => {
@@ -259,21 +257,26 @@ export const BoothPage: React.FC = () => {
   useEffect(() => {
     return () => {
       clearTimers();
+      stopLiveRecorder();
       setCountdownValue(null);
       stopCamera();
     };
-  }, [clearTimers, setCountdownValue, stopCamera]);
+  }, [clearTimers, setCountdownValue, stopCamera, stopLiveRecorder]);
 
   useEffect(() => {
     const handleVis = () => {
       if (document.hidden && sessionRunning) {
         clearTimers();
+        if (liveRecordingActiveRef.current) {
+          pauseRecording();
+        }
+        setCountdownValue(null);
         setPaused(true);
       }
     };
     document.addEventListener('visibilitychange', handleVis);
     return () => document.removeEventListener('visibilitychange', handleVis);
-  }, [clearTimers, sessionRunning]);
+  }, [clearTimers, pauseRecording, sessionRunning, setCountdownValue]);
 
   const totalSlots = frame?.slots.length ?? 0;
 
@@ -388,6 +391,8 @@ export const BoothPage: React.FC = () => {
 
       const shot = capturePhoto(mirror, displayAspect);
       if (!shot) {
+        stopLiveRecorder();
+        liveRecordingActiveRef.current = false;
         capturingLockRef.current = false;
         setSessionRunning(false);
         setCapturingSlotIdx(null);
@@ -396,31 +401,111 @@ export const BoothPage: React.FC = () => {
 
       triggerFlash();
       playShutterSound(soundEnabled);
+
+      // Mark exact shutter timestamp inside the continuous session recording (NEVER stops/restarts!)
+      if (liveRecordingActiveRef.current) {
+        markShotTimestamp(slotIndex, shot.capturedAt);
+      }
+
       setPhotoForSlot(slotIndex, shot);
       setCountdownValue(null);
 
+      // Case 1: Single-slot Retake — update ONLY this slot's framed Live Photo segment without altering raw session chronology
       if (retakeSlot !== null) {
-        setRetakeSlot(null);
-        setSessionRunning(false);
-        setCapturingSlotIdx(null);
-        capturingLockRef.current = false;
-        stopCamera();
-        navigate('/review');
-        return;
-      }
-
-      const updatedPhotos = { ...useSessionStore.getState().photos, [slotIndex]: shot };
-      if (areAllSlotsFilled(frame.id, updatedPhotos)) {
-        setSessionRunning(false);
-        setCapturingSlotIdx(null);
-        capturingLockRef.current = false;
-        betweenTimerRef.current = window.setTimeout(() => {
+        const finalizeRetake = () => {
+          liveRecordingActiveRef.current = false;
+          setRetakeSlot(null);
+          setSessionRunning(false);
+          setCapturingSlotIdx(null);
+          capturingLockRef.current = false;
           stopCamera();
           navigate('/review');
-        }, 650);
+        };
+
+        if (liveRecordingActiveRef.current) {
+          const slotIdolSnapshot = frameSupportsIdol
+            ? (useIdolStore.getState().slotOverlays[slotIndex] ?? null)
+            : null;
+          void finishSessionRecording(1000)
+            .then((retakeRec) => {
+              if (!capturingLockRef.current) return;
+              setRetakeLiveRecording(slotIndex, retakeRec);
+              const clip = retakeRec
+                ? extractSlotSegmentFromRecording({
+                  recording: retakeRec,
+                  slotId: slotIndex,
+                  photoId: shot.id,
+                  mirrored: shot.mirrored,
+                  idolConfig: slotIdolSnapshot,
+                })
+                : null;
+              setLivePhotoForSlot(slotIndex, clip);
+              finalizeRetake();
+            })
+            .catch(() => {
+              if (!capturingLockRef.current) return;
+              setLivePhotoForSlot(slotIndex, null);
+              finalizeRetake();
+            });
+        } else {
+          setLivePhotoForSlot(slotIndex, null);
+          finalizeRetake();
+        }
         return;
       }
 
+      // Case 2: Final slot of full session — finish continuous recorder, save full raw recording, and slice per-slot framed clips
+      const updatedPhotos = { ...useSessionStore.getState().photos, [slotIndex]: shot };
+      if (areAllSlotsFilled(frame.id, updatedPhotos)) {
+        if (liveRecordingActiveRef.current) {
+          void finishSessionRecording(1000)
+            .then((fullRecording) => {
+              if (!capturingLockRef.current) return;
+              liveRecordingActiveRef.current = false;
+              setRawSessionRecording(fullRecording);
+              if (fullRecording) {
+                const idolOverlaysState = useIdolStore.getState().slotOverlays;
+                for (let i = 0; i < frame.slots.length; i++) {
+                  const p = updatedPhotos[i];
+                  if (!p) continue;
+                  const clip = extractSlotSegmentFromRecording({
+                    recording: fullRecording,
+                    slotId: i,
+                    photoId: p.id,
+                    mirrored: p.mirrored,
+                    idolConfig: frameSupportsIdol ? (idolOverlaysState[i] ?? null) : null,
+                  });
+                  setLivePhotoForSlot(i, clip);
+                }
+              }
+              setSessionRunning(false);
+              setCapturingSlotIdx(null);
+              capturingLockRef.current = false;
+              stopCamera();
+              navigate('/review');
+            })
+            .catch(() => {
+              if (!capturingLockRef.current) return;
+              liveRecordingActiveRef.current = false;
+              setSessionRunning(false);
+              setCapturingSlotIdx(null);
+              capturingLockRef.current = false;
+              stopCamera();
+              navigate('/review');
+            });
+        } else {
+          setSessionRunning(false);
+          setCapturingSlotIdx(null);
+          capturingLockRef.current = false;
+          betweenTimerRef.current = window.setTimeout(() => {
+            stopCamera();
+            navigate('/review');
+          }, 650);
+        }
+        return;
+      }
+
+      // Case 3: Intermediate slot — KEEP continuous recorder running across pose transition into next countdown!
       setPhase('betweenShots');
       betweenTimerRef.current = window.setTimeout(() => {
         capturingLockRef.current = false;
@@ -429,17 +514,24 @@ export const BoothPage: React.FC = () => {
     },
     [
       capturePhoto,
+      finishSessionRecording,
       frame,
+      frameSupportsIdol,
+      markShotTimestamp,
       mirror,
       navigate,
       retakeSlot,
       setCountdownValue,
+      setLivePhotoForSlot,
       setPhase,
       setPhotoForSlot,
+      setRawSessionRecording,
+      setRetakeLiveRecording,
       setRetakeSlot,
       slotAspect,
       soundEnabled,
       stopCamera,
+      stopLiveRecorder,
       triggerFlash,
     ],
   );
@@ -448,7 +540,6 @@ export const BoothPage: React.FC = () => {
     (slotIndex: number) => {
       if (!frame || !videoRef.current?.srcObject) return;
       clearTimers();
-      setTimerMenuOpen(false);
       setIdolPanelOpen(false);
       setIdolSelected(false);
       setCapturingSlotIdx(slotIndex);
@@ -498,6 +589,25 @@ export const BoothPage: React.FC = () => {
       navigate('/review');
       return;
     }
+
+    // Start ONE continuous full-session MediaRecorder recording when shutter is pressed (never restarts per slot!)
+    const activeStream =
+      streamRef?.current ??
+      (typeof MediaStream !== 'undefined' && videoRef.current?.srcObject instanceof MediaStream
+        ? videoRef.current.srcObject
+        : null);
+    if (livePhotoEnabled && activeStream && videoRef.current && videoRef.current.videoWidth > 0) {
+      const started = startSessionRecording({
+        sessionId,
+        stream: activeStream,
+        mirrored: mirror,
+        cameraSettings,
+      });
+      liveRecordingActiveRef.current = started;
+    } else {
+      liveRecordingActiveRef.current = false;
+    }
+
     startCountdownForSlot(targetSlot);
   };
 
@@ -505,6 +615,10 @@ export const BoothPage: React.FC = () => {
     if (!sessionRunning) return;
     playBrickSnap(soundEnabled);
     if (paused) {
+      // Resume both continuous recording and countdown seamlessly
+      if (liveRecordingActiveRef.current) {
+        resumeRecording();
+      }
       const targetSlot =
         capturingSlotIdx !== null
           ? capturingSlotIdx
@@ -514,6 +628,10 @@ export const BoothPage: React.FC = () => {
       startCountdownForSlot(targetSlot);
     } else {
       clearTimers();
+      if (liveRecordingActiveRef.current) {
+        pauseRecording();
+      }
+      capturingLockRef.current = false;
       setCountdownValue(null);
       setPaused(true);
     }
@@ -525,6 +643,8 @@ export const BoothPage: React.FC = () => {
       if (!ok) return;
     }
     clearTimers();
+    stopLiveRecorder();
+    liveRecordingActiveRef.current = false;
     setSessionRunning(false);
     setCapturingSlotIdx(null);
     setPaused(false);
@@ -549,6 +669,7 @@ export const BoothPage: React.FC = () => {
       if (retakeSlot !== null) {
         const photo = await readFileAsPhoto(list[0]);
         setPhotoForSlot(retakeSlot, photo);
+        setLivePhotoForSlot(retakeSlot, null);
         setRetakeSlot(null);
         stopCamera();
         navigate('/review');
@@ -560,6 +681,7 @@ export const BoothPage: React.FC = () => {
         if (cursor >= frame.slots.length) break;
         const photo = await readFileAsPhoto(file);
         setPhotoForSlot(cursor, photo);
+        setLivePhotoForSlot(cursor, null);
         cursor += 1;
       }
 
@@ -578,6 +700,7 @@ export const BoothPage: React.FC = () => {
   const handleBack = () => {
     playBrickSnap(soundEnabled);
     clearTimers();
+    stopLiveRecorder();
     stopCamera();
     if (retakeSlot !== null) {
       setRetakeSlot(null);
@@ -717,17 +840,32 @@ export const BoothPage: React.FC = () => {
 
             {/* Compact Non-Intrusive Editing Slot Indicator (auto-hidden during countdown/capture) */}
             {showEditingIndicator && (
-              <div
-                data-testid="editing-slot-indicator"
-                className="pointer-events-none absolute left-1/2 top-[62px] z-20 -translate-x-1/2"
-              >
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#071829]/82 px-3 py-1 text-[11px] font-extrabold tracking-wide text-[#FFE673] shadow-[0_6px_14px_rgba(0,0,0,0.38)] backdrop-blur-md">
+              <div className="pointer-events-none absolute left-1/2 top-[62px] z-20 flex -translate-x-1/2 flex-col items-center gap-1">
+                <span
+                  data-testid="editing-slot-indicator"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#071829]/82 px-3 py-1 text-[11px] font-extrabold tracking-wide text-[#FFE673] shadow-[0_6px_14px_rgba(0,0,0,0.38)] backdrop-blur-md"
+                >
                   <span
                     aria-hidden="true"
                     className={`h-2 w-2 rounded-full ${activeIdolVisible ? 'bg-[#63CE62]' : 'bg-[#94B8D4]'
                       }`}
                   />
                   <span>{editingIndicatorText}</span>
+                </span>
+              </div>
+            )}
+
+            {/* Subtle Continuous Live Photo Recording Indicator (active during full session) */}
+            {isSessionRecording && !paused && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="live-photo-recording-hud"
+                className="pointer-events-none absolute right-3.5 top-3.5 z-30"
+              >
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#071829]/82 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#FFF9EB] shadow-[0_6px_14px_rgba(0,0,0,0.4)] backdrop-blur-sm">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#E52420]" aria-hidden="true" />
+                  <span>LIVE</span>
                 </span>
               </div>
             )}
@@ -746,72 +884,13 @@ export const BoothPage: React.FC = () => {
               />
             </div>
 
-            {/* TOP-CENTER OVERLAY TOOLBAR: Timer | Mirror | Foto Bareng Idol */}
+            {/* TOP-CENTER OVERLAY TOOLBAR: Simple Real-Photobox Controls (Mirror | Foto Bareng Idol) */}
             {!sessionRunning && (
               <div
                 aria-label={id.booth.overlayControlsAria}
                 className="absolute left-1/2 top-3.5 z-30 flex -translate-x-1/2 items-center gap-2 bg-[#071829]/82 p-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.42)] backdrop-blur-md"
               >
-                {/* 1. Timer Dropdown Button */}
-                <div ref={timerDropdownRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playBrickSnap(soundEnabled);
-                      setTimerMenuOpen((v) => !v);
-                      setIdolPanelOpen(false);
-                    }}
-                    aria-haspopup="menu"
-                    aria-expanded={timerMenuOpen}
-                    aria-label={id.booth.timerAria(timerSeconds)}
-                    className={`plastic-grain inline-flex h-9 items-center gap-1.5 px-3 text-xs font-extrabold uppercase tracking-wider transition-colors ${timerMenuOpen
-                      ? 'bg-[#FFCC13] text-[#17222C]'
-                      : 'bg-[#0872BE] text-[#FFF9EB] hover:bg-[#0B84D8]'
-                      }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    <span>{id.booth.timerUnit(timerSeconds)}</span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform ${timerMenuOpen ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-
-                  {timerMenuOpen && (
-                    <div
-                      role="menu"
-                      aria-label={id.booth.timerMenuAria}
-                      className="absolute left-0 top-full z-40 mt-2 flex min-w-[124px] flex-col gap-1 bg-[#065280]/95 p-1.5 shadow-[0_12px_24px_rgba(0,0,0,0.45)] backdrop-blur-md"
-                    >
-                      {TIMER_OPTIONS.map((sec) => {
-                        const active = timerSeconds === sec;
-                        return (
-                          <button
-                            key={sec}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            onClick={() => {
-                              playBrickSnap(soundEnabled);
-                              setTimerSeconds(sec);
-                              setTimerMenuOpen(false);
-                            }}
-                            className={`flex items-center justify-between gap-2 px-3 py-1.5 text-xs font-extrabold uppercase tracking-wider transition-colors ${active
-                              ? 'bg-[#FFCC13] text-[#17222C]'
-                              : 'bg-[#054166] text-[#FFF9EB] hover:bg-[#086296]'
-                              }`}
-                          >
-                            <span>{id.booth.timerUnit(sec)}</span>
-                            <span className="text-[10px] opacity-80">
-                              {id.booth.timerSpeed(sec)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. Mirror Toggle Button */}
+                {/* 1. Mirror Toggle Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -833,13 +912,12 @@ export const BoothPage: React.FC = () => {
                   </span>
                 </button>
 
-                {/* 3. Foto Bareng Idol Floating Panel Trigger */}
+                {/* 2. Foto Bareng Idol Floating Panel Trigger */}
                 <button
                   type="button"
                   onClick={() => {
                     playBrickSnap(soundEnabled);
                     setIdolPanelOpen((v) => !v);
-                    setTimerMenuOpen(false);
                   }}
                   aria-expanded={idolPanelOpen}
                   aria-label={id.booth.snapWithIdol}
@@ -1117,6 +1195,35 @@ export const BoothPage: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Subtle pre-session Live Photo notice & quiet opt-out (never clutters camera toolbar) */}
+          {!sessionRunning && (
+            <div
+              data-testid="live-photo-consent-notice"
+              className="flex w-full shrink-0 items-center justify-between gap-2 border-t border-[#FFF9EB]/15 pt-2 text-[10px] leading-snug text-[#CBE6FA]"
+            >
+              <span className="font-semibold">
+                {livePhotoEnabled ? id.booth.livePhotoInfoOn : id.booth.livePhotoInfoOff}
+              </span>
+              <button
+                type="button"
+                data-testid="live-photo-opt-out"
+                aria-pressed={livePhotoEnabled}
+                onClick={() => {
+                  playBrickSnap(soundEnabled);
+                  const next = !livePhotoEnabled;
+                  setLivePhotoEnabled(next);
+                  if (!next) {
+                    stopLiveRecorder();
+                    liveRecordingActiveRef.current = false;
+                  }
+                }}
+                className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[10px] font-extrabold text-[#FFE673] underline decoration-[#FFE673]/60 underline-offset-2 hover:text-white"
+              >
+                {livePhotoEnabled ? id.booth.livePhotoDisable : id.booth.livePhotoEnable}
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </main>

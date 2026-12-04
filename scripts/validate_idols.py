@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-blockphoto — Idol PNG Validator & Inspector (Pure Python 3 stdlib, optional Pillow).
+CekrekLabs — Idol PNG Validator & Inspector (Pure Python 3 stdlib, optional Pillow).
 Validates PNGs under assets/raw-idols/<group>/<member>/*.png:
 - Verifies PNG signature, positive dimensions, and alpha channel presence
 - Detects whether the image actually contains transparent background pixels

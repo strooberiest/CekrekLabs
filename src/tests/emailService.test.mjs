@@ -4,6 +4,8 @@ import zlib from 'node:zlib';
 import {
   DEFAULT_EMAIL_SUBJECT,
   FRAMED_ATTACHMENT_FILENAME,
+  LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+  LIVE_RAW_MP4_ATTACHMENT_FILENAME,
   assertEmailBatchIntegrity,
   checkAndRecordRateLimit,
   compileEmailBatchToRawMime,
@@ -14,6 +16,13 @@ import {
   readImageDimensions,
   resetEmailRateLimiter,
 } from '../../server/emailService.mjs';
+
+function makeValidMp4Buffer(byteLength = 4096) {
+  const buf = Buffer.alloc(Math.max(64, byteLength), 0x22);
+  buf.writeUInt32BE(24, 0);
+  buf.write('ftypisom', 4, 'ascii');
+  return buf;
+}
 
 function makeValidPng(width = 32, height = 64) {
   const stride = width * 4;
@@ -129,7 +138,7 @@ function parseMimeParts(rawText) {
             body
               .replace(/=\n/g, '')
               .replace(/=([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
-            'utf8',
+            'latin1',
           )
         : Buffer.from(body, 'utf8');
 
@@ -181,7 +190,8 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
     expect(batches).toHaveLength(1);
     const batch = batches[0];
     expect(batch.subject).toBe(DEFAULT_EMAIL_SUBJECT);
-    expect(FRAMED_ATTACHMENT_FILENAME).toBe('hasil-foto.png');
+    expect(DEFAULT_EMAIL_SUBJECT).toBe('Hasil fotomu dari CekrekLabs sudah siap!');
+    expect(FRAMED_ATTACHMENT_FILENAME).toBe('cekreklabs-framed.png');
 
     // Compile raw EML through Nodemailer streamTransport and parse full MIME tree
     const rawEml = await compileEmailBatchToRawMime({
@@ -243,10 +253,10 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
       return m ? m[1] : '';
     });
     expect(attFilenames).toEqual([
-      'hasil-foto.png',
-      'foto-asli-01.jpg',
-      'foto-asli-02.jpg',
-      'foto-asli-03.jpg',
+      'cekreklabs-framed.png',
+      'cekreklabs-raw-01.jpg',
+      'cekreklabs-raw-02.jpg',
+      'cekreklabs-raw-03.jpg',
     ]);
     expect(attachmentLeaves[0].decodedBuffer.equals(framedHd)).toBe(true);
     expect(readImageDimensions(attachmentLeaves[0].decodedBuffer)).toEqual({
@@ -272,15 +282,21 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
     expect(htmlDecoded).not.toMatch(/display:\s*grid/i);
     expect(htmlDecoded).not.toMatch(/<script|<iframe|<link\b|localhost|blob:|data:image\//i);
 
-    // Indonesian copy & CekrekLabs footer in both HTML & plain text
-    expect(htmlDecoded).toContain('BLOCKPHOTO');
+    // Indonesian copy & CekrekLabs + Chalisa Riani Putri copyright footer in both HTML & plain text
+    const year = String(new Date().getFullYear());
+    expect(htmlDecoded).toContain('CEKREKLABS');
+    expect(htmlDecoded).not.toMatch(/blockphoto|photoblock/i);
     expect(htmlDecoded).toContain('Kenanganmu sudah siap!');
-    expect(htmlDecoded).toContain('Foto Aslimu');
-    expect(htmlDecoded).toContain('CekrekLabs');
+    expect(htmlDecoded).toContain('Hasil Fotomu dengan Bingkai');
+    expect(htmlDecoded).toContain('Versi Asli / Raw');
+    expect(htmlDecoded).toContain('Terima kasih sudah mengabadikan momen bersama CekrekLabs.');
+    expect(htmlDecoded).toContain(`&copy; ${year} Chalisa Riani Putri &mdash; CekrekLabs.`);
     expect(textDecoded).toContain('Kenanganmu sudah siap!');
-    expect(textDecoded).toContain('hasil-foto.png');
-    expect(textDecoded).toContain('foto-asli-03.jpg');
-    expect(textDecoded).toContain('CekrekLabs');
+    expect(textDecoded).toContain('cekreklabs-framed.png');
+    expect(textDecoded).toContain('cekreklabs-raw-03.jpg');
+    expect(textDecoded).toContain('Terima kasih sudah mengabadikan momen bersama CekrekLabs.');
+    expect(textDecoded).toContain(`© ${year} Chalisa Riani Putri — CekrekLabs.`);
+    expect(textDecoded).not.toMatch(/blockphoto|photoblock/i);
   });
 
   it('fails loudly if HTML references a CID that is missing from inline attachments', () => {
@@ -327,8 +343,8 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
     });
 
     expect(batches.length).toBeGreaterThan(1);
-    expect(batches[0].subject).toBe(`Fotomu dari blockphoto sudah siap! (1/${batches.length})`);
-    expect(batches[1].subject).toBe(`Fotomu dari blockphoto sudah siap! (2/${batches.length})`);
+    expect(batches[0].subject).toBe(`${DEFAULT_EMAIL_SUBJECT} (1/${batches.length})`);
+    expect(batches[1].subject).toBe(`${DEFAULT_EMAIL_SUBJECT} (2/${batches.length})`);
 
     for (const b of batches) {
       expect(estimateMimeMessageBytes(b)).toBeLessThanOrEqual(budget);
@@ -336,11 +352,11 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
 
     const allAttached = batches.flatMap((b) => b.attachmentParts.map((a) => a.filename));
     expect(allAttached).toEqual([
-      'hasil-foto.png',
-      'foto-asli-01.jpg',
-      'foto-asli-02.jpg',
-      'foto-asli-03.jpg',
-      'foto-asli-04.jpg',
+      'cekreklabs-framed.png',
+      'cekreklabs-raw-01.jpg',
+      'cekreklabs-raw-02.jpg',
+      'cekreklabs-raw-03.jpg',
+      'cekreklabs-raw-04.jpg',
     ]);
   });
 
@@ -356,5 +372,127 @@ describe('CekrekLabs Email Pipeline, Native CID MIME, Responsive Mobile HTML & S
     expect(() =>
       checkAndRecordRateLimit('customer@example.com', { record: true, now: baseNow + 90_000 }),
     ).toThrow(/too many emails/i);
+  });
+
+  it('attaches BOTH HD MP4 Live Photo videos (cekreklabs-live-framed.mp4 & cekreklabs-live-raw.mp4) as video/mp4 with still thumbnails inline and ZERO GIFs or <video> tags', async () => {
+    const framedHd = makeValidPng(591, 1772);
+    const framedThumb = makeValidJpegWithDimensions(360, 1080, 180);
+    const framedMp4 = makeValidMp4Buffer(8192);
+    const rawMp4 = makeValidMp4Buffer(12288);
+    const origs = [1, 2, 3, 4].map((index) => ({
+      index,
+      buffer: makeValidJpegWithDimensions(1280, 960, 220),
+      previewBuffer: makeValidJpegWithDimensions(480, 360, 96),
+    }));
+
+    const batches = planEmailBatches({
+      pngBuffer: framedHd,
+      framedPreview: { buffer: framedThumb, width: 360, height: 1080 },
+      framedMp4: { buffer: framedMp4 },
+      rawMp4: { buffer: rawMp4 },
+      originals: origs,
+      frameName: 'Blue Toy Story',
+      sessionId: 'bp-live-mp4-email-01',
+    });
+
+    expect(batches).toHaveLength(1);
+    const batch = batches[0];
+    expect(LIVE_FRAMED_MP4_ATTACHMENT_FILENAME).toBe('cekreklabs-live-framed.mp4');
+    expect(LIVE_RAW_MP4_ATTACHMENT_FILENAME).toBe('cekreklabs-live-raw.mp4');
+
+    const rawEml = await compileEmailBatchToRawMime({
+      to: 'pelanggan@gmail.com',
+      batch,
+    });
+    const parsed = parseMimeParts(rawEml);
+    expect(parsed.headers['from']).toBe('CekrekLabs <cekreklabs@gmail.com>');
+
+    const altNode = parsed.children.find((c) => c.contentType === 'multipart/alternative');
+    const relatedNode = altNode?.children.find((c) => c.contentType === 'multipart/related');
+    const leaves = flattenLeafParts(parsed);
+    const htmlLeaf = leaves.find((l) => l.contentType === 'text/html');
+    const textLeaf = leaves.find((l) => l.contentType === 'text/plain');
+    const htmlDecoded = htmlLeaf.decodedBuffer.toString('utf8');
+    const textDecoded = textLeaf.decodedBuffer.toString('utf8');
+
+    // Clear Indonesian sections + NO <video> player forced in email body + NO GIF references
+    expect(htmlDecoded).toContain('Hasil Fotomu dengan Bingkai');
+    expect(htmlDecoded).toContain('Video Live Photo HD (MP4)');
+    expect(htmlDecoded).toContain('cekreklabs-live-framed.mp4');
+    expect(htmlDecoded).toContain('cekreklabs-live-raw.mp4');
+    expect(htmlDecoded).toContain('Versi Asli / Raw');
+    expect(htmlDecoded).not.toMatch(/<video\b/i);
+    expect(htmlDecoded).not.toMatch(/\.gif\b/i);
+    expect(textDecoded).toContain('Video Live Photo HD (MP4)');
+    expect(textDecoded).toContain('cekreklabs-live-framed.mp4');
+    expect(textDecoded).toContain('cekreklabs-live-raw.mp4');
+
+    // 5 inline CIDs: framed thumbnail + 4 original thumbnails ONLY (ZERO GIF inline parts!)
+    const inlineLeaves = relatedNode.children.filter((c) =>
+      (c.headers['content-disposition'] || '').startsWith('inline'),
+    );
+    expect(inlineLeaves).toHaveLength(5);
+    expect(inlineLeaves.some((p) => p.contentType === 'image/gif')).toBe(false);
+
+    // 7 downloadable attachments: final PNG + framed MP4 + raw MP4 + 4 raw JPGs
+    const attachmentLeaves = parsed.children.filter((c) =>
+      (c.headers['content-disposition'] || '').startsWith('attachment'),
+    );
+    const attFilenames = attachmentLeaves.map((p) => {
+      const m = /filename="?([^";\s]+)"?/i.exec(p.headers['content-disposition'] || '');
+      return m ? m[1] : '';
+    });
+    expect(attFilenames).toEqual([
+      'cekreklabs-framed.png',
+      'cekreklabs-live-framed.mp4',
+      'cekreklabs-live-raw.mp4',
+      'cekreklabs-raw-01.jpg',
+      'cekreklabs-raw-02.jpg',
+      'cekreklabs-raw-03.jpg',
+      'cekreklabs-raw-04.jpg',
+    ]);
+
+    expect(attachmentLeaves[1].contentType).toBe('video/mp4');
+    expect(attachmentLeaves[1].decodedBuffer.equals(framedMp4)).toBe(true);
+    expect(attachmentLeaves[2].contentType).toBe('video/mp4');
+    expect(attachmentLeaves[2].decodedBuffer.equals(rawMp4)).toBe(true);
+  });
+
+  it('splits HD MP4 videos and originals across sequential emails when MIME budget is tight without degrading or dropping any file', () => {
+    const framedHd = makeValidPng(64, 192);
+    const framedThumb = makeValidJpegWithDimensions(64, 192, 64);
+    const framedMp4 = makeValidMp4Buffer(120 * 1024);
+    const rawMp4 = makeValidMp4Buffer(140 * 1024);
+    const originals = [1, 2, 3].map((idx) => ({
+      index: idx,
+      buffer: makeValidJpegWithDimensions(800, 600, 120 * 1024),
+      previewBuffer: makeValidJpegWithDimensions(320, 240, 48),
+    }));
+
+    const budget = 320 * 1024;
+    const batches = planEmailBatches({
+      pngBuffer: framedHd,
+      framedPreview: { buffer: framedThumb, width: 64, height: 192 },
+      framedMp4: { buffer: framedMp4 },
+      rawMp4: { buffer: rawMp4 },
+      originals,
+      frameName: 'Blue Toy Story',
+      sessionId: 'bp-live-mp4-split-01',
+      maxMimeBytes: budget,
+    });
+
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) {
+      expect(estimateMimeMessageBytes(b)).toBeLessThanOrEqual(budget);
+    }
+
+    const allAttached = batches.flatMap((b) => b.attachmentParts.map((a) => a.filename));
+    expect(allAttached).toContain('cekreklabs-framed.png');
+    expect(allAttached).toContain('cekreklabs-live-framed.mp4');
+    expect(allAttached).toContain('cekreklabs-live-raw.mp4');
+    expect(allAttached).toContain('cekreklabs-raw-01.jpg');
+    expect(allAttached).toContain('cekreklabs-raw-02.jpg');
+    expect(allAttached).toContain('cekreklabs-raw-03.jpg');
+    expect(allAttached).toHaveLength(6);
   });
 });

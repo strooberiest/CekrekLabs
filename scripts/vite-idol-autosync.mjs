@@ -29,7 +29,7 @@ export function idolAutoSyncPlugin() {
   };
 
   return {
-    name: 'blockphoto-idol-auto-sync',
+    name: 'cekreklabs-idol-auto-sync',
     buildStart() {
       runSync();
     },

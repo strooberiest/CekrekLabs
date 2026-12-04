@@ -13,7 +13,7 @@ import type {
   PhotoboxMode,
 } from '../types/idol';
 
-const FAVORITE_IDOLS_KEY = 'blockphoto:favorite-idols:v1';
+const FAVORITE_IDOLS_KEY = 'cekreklabs:favorite-idols:v1';
 
 function loadFavoriteIdols(): string[] {
   try {

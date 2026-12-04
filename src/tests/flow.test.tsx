@@ -93,6 +93,11 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
       </MemoryRouter>,
     );
 
+    const currentYear = new Date().getFullYear();
+    expect(screen.getByTestId('homepage-copyright').textContent).toBe(
+      `© ${currentYear} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
+    );
+
     const startBtn = screen.getByRole('button', { name: /mulai foto/i });
     fireEvent.click(startBtn);
     expect(screen.getByTestId('location-path').textContent).toBe('/frames');
@@ -115,7 +120,7 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(screen.getByRole('button', { name: /mulai sesi foto otomatis/i })).toBeInTheDocument();
   });
 
-  it('renders immersive BoothPage with overlay Timer/Mirror/Idol toolbar, single Nyalakan Kamera, shutter button, live progress, and NO filter gallery', () => {
+  it('renders simple BoothPage with Mirror/Idol/Back/Shutter/Preview, hides Timer & Live Photo toggles while keeping 5s timer & Live Photo active internally, and NO filter gallery', () => {
     useSessionStore.getState().selectFrame('blue-basic');
 
     render(
@@ -130,17 +135,14 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(screen.getAllByRole('button', { name: /nyalakan kamera/i })).toHaveLength(1);
     expect(screen.getByRole('button', { name: /unggah foto/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /mulai sesi foto otomatis/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /kembali ke pilih bingkai/i })).toBeInTheDocument();
 
-    // Compact Timer dropdown popover
-    const timerBtn = screen.getByRole('button', { name: /timer 3 detik/i });
-    expect(timerBtn).toBeInTheDocument();
-    expect(screen.queryByRole('menuitemradio', { name: /5 dtk/i })).not.toBeInTheDocument();
-    fireEvent.click(timerBtn);
-    expect(screen.getByRole('menuitemradio', { name: /3 dtk/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /5 dtk/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: /10 dtk/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /5 dtk/i }));
+    // Timer button & Live Photo toggle MUST be hidden from UI, while active internally (5s + Live Photo ON)
+    expect(screen.queryByRole('button', { name: /timer/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('live-photo-toggle')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('live-photo-info-pill')).not.toBeInTheDocument();
     expect(useSessionStore.getState().timerSeconds).toBe(5);
+    expect(useSessionStore.getState().livePhotoEnabled).toBe(true);
 
     // Mirror toggle inside overlay toolbar
     const mirrorBtn = screen.getByRole('button', { name: /mirror aktif/i });

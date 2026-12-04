@@ -9,6 +9,7 @@ import {
   retryPrintAsOperator,
 } from '../features/delivery/boothApi';
 import { useIdolStore } from '../features/idols/store/idolStore';
+import { cancelActiveLiveVideoJob } from '../features/livePhoto/liveVideoJobManager';
 import { useSessionStore } from '../state/session';
 import { playPrintComplete } from '../utils/sound';
 import { id } from '../i18n';
@@ -40,6 +41,8 @@ export const ThankYouPage: React.FC = () => {
   const finishAndReturnHome = useCallback(() => {
     if (exitingRef.current) return;
     exitingRef.current = true;
+    // Cancel any in-flight HD MP4 encoding job for this customer session
+    cancelActiveLiveVideoJob(sessionId);
     // Mark customer UI closed on backend (does NOT cancel active print/email jobs; retention sweeper cleans later)
     void notifySessionClosed(sessionId, sessionToken);
     // Wipe all client customer photo/email data so next customer starts completely isolated
@@ -157,7 +160,7 @@ export const ThankYouPage: React.FC = () => {
           }}
           className="plastic-grain inline-flex items-center gap-2 px-4 py-1.5 text-xs font-extrabold uppercase tracking-widest text-[#17222C]"
         >
-          <span>BLOCKPHOTO</span>
+          <span>{id.navbar.brand}</span>
         </div>
 
         {/* Main Icon & Thank You Heading */}

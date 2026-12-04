@@ -1,6 +1,6 @@
 # Unified Filter Engine & 74-Filter Registry (`docs/FILTERS.md`)
 
-`blockphoto` uses one shared Canvas 2D + TypedArray pixel-processing filter engine across:
+`CekrekLabs` uses one shared Canvas 2D + TypedArray pixel-processing filter engine across:
 
 1. **Filter Gallery Thumbnails** (`src/features/filters/thumbnailCache.ts` + `assets/example.png`)
 2. **Live Camera Booth Composite** (`src/pages/BoothPage.tsx` — applies simultaneously to webcam + optional idol PNG)

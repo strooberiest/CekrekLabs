@@ -1,6 +1,6 @@
 import { id } from '../../i18n';
 
-export const BLOCKPHOTO_STICKER_MIME = 'application/x-blockphoto-sticker';
+export const CEKREKLABS_STICKER_MIME = 'application/x-cekreklabs-sticker';
 
 export interface LoadedStickerAsset {
   src: string;
@@ -180,7 +180,7 @@ export async function loadStickersFromDataTransfer(
 ): Promise<LoadedStickerAsset[]> {
   const assets: LoadedStickerAsset[] = [];
 
-  const catalogPayload = dt.getData?.(BLOCKPHOTO_STICKER_MIME) ?? '';
+  const catalogPayload = dt.getData?.(CEKREKLABS_STICKER_MIME) ?? '';
   if (catalogPayload) {
     try {
       const parsed = JSON.parse(catalogPayload) as {

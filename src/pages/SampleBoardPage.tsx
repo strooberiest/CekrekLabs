@@ -36,7 +36,7 @@ export const SampleBoardPage: React.FC = () => {
             Uji Kualitas Visual · Sistem Balok Overhead 90°
           </p>
           <h1 className="mt-1 text-2xl font-extrabold text-[#17222C] sm:text-3xl">
-            Papan Sampel Visual blockphoto
+            Papan Sampel Visual CekrekLabs
           </h1>
           <p className="mt-1.5 text-sm font-medium text-[#3B4652]">
             Stud 3 warna menyala dari dalam · volume balok tegas · tanpa garis tepi · jarak lega 40px+

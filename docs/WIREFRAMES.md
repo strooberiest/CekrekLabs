@@ -8,7 +8,7 @@ These are structure sketches, not exact visual assets. See top-view-layout.png f
 │    [HOME ▦]  [FRAMES ▦]  [HOW TO ▦]  [START ▦]   ▦▦▦▦  │
 │                                                  ▦▦▦▦   │
 │     ╔════════════╗                                      │
-│ ▦   ║            ║          blockphoto                  │
+│ ▦   ║            ║          CekrekLabs                  │
 │ ▦▦  ║   actual   ║          BUILD YOUR MEMORIES         │
 │ ▦▦  ║   frame    ║          Short description           │
 │ ▦▦  ║  preview   ║          [START PHOTOBOX ▦]          │

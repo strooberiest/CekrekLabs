@@ -1,0 +1,222 @@
+// @vitest-environment node
+import { afterAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import zlib from 'node:zlib';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { handleBoothApiRequest } from '../../server/boothService.mjs';
+import { checkFfmpegAvailable, getFfmpegBin, probeMediaFile } from '../../server/ffmpegService.mjs';
+
+const execFileAsync = promisify(execFile);
+const createdSessionIds = [];
+
+function makeTinyPng(width = 16, height = 16) {
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    for (let x = 0; x < width; x++) {
+      const off = y * (stride + 1) + 1 + x * 4;
+      raw[off] = 20;
+      raw[off + 1] = 120;
+      raw[off + 2] = 200;
+      raw[off + 3] = 255;
+    }
+  }
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+async function invokeBoothApi(method, url, bodyObj, headers = {}) {
+  const payload = bodyObj ? JSON.stringify(bodyObj) : '';
+  const req = Readable.from(payload ? [Buffer.from(payload, 'utf8')] : []);
+  req.method = method;
+  req.url = url;
+  req.headers = { 'content-type': 'application/json', ...headers };
+
+  let statusCode = 200;
+  let responseBody = '';
+  const resHeaders = {};
+  const res = {
+    get statusCode() {
+      return statusCode;
+    },
+    set statusCode(code) {
+      statusCode = code;
+    },
+    setHeader(k, v) {
+      resHeaders[k.toLowerCase()] = v;
+    },
+    end(chunk) {
+      if (chunk) responseBody += String(chunk);
+    },
+  };
+
+  await handleBoothApiRequest(req, res);
+  return {
+    statusCode,
+    headers: resHeaders,
+    json: responseBody ? JSON.parse(responseBody) : null,
+  };
+}
+
+describe('Booth Service HD MP4 Live Photo Endpoints & Session Isolation', () => {
+  afterAll(() => {
+    for (const sid of createdSessionIds) {
+      const dir = path.resolve(process.cwd(), '.booth-runtime', 'sessions', sid);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces session token isolation, rejects legacy /gif endpoint with 404, and encodes BOTH cekreklabs-live-raw.mp4 and cekreklabs-live-framed.mp4 via local FFmpeg', async () => {
+    const ffmpeg = await checkFfmpegAvailable();
+    if (!ffmpeg.available) return;
+
+    process.env.BOOTH_PRINT_MODE = 'simulate';
+    const sessionId = `bp-mp4-e2e-${Date.now()}`;
+    createdSessionIds.push(sessionId);
+
+    const pngB64 = `data:image/png;base64,${makeTinyPng().toString('base64')}`;
+    const printRes = await invokeBoothApi('POST', '/api/booth/print', {
+      sessionId,
+      frameName: 'MP4 Test Strip',
+      digitalPng: pngB64,
+      printSheet4RPng: pngB64,
+    });
+    expect(printRes.statusCode).toBe(202);
+    const token = printRes.json.sessionToken;
+    expect(token).toBeTruthy();
+
+    // Legacy GIF endpoint MUST be removed (404)
+    const legacyGifRes = await invokeBoothApi(
+      'POST',
+      `/api/booth/session/${sessionId}/gif`,
+      { gifBase64: 'AAAA' },
+      { 'x-booth-session-token': token },
+    );
+    expect(legacyGifRes.statusCode).toBe(404);
+
+    // Cross-session unauthorized token MUST be rejected with 401
+    const unauthRes = await invokeBoothApi(
+      'POST',
+      `/api/booth/session/${sessionId}/raw-video`,
+      { videoBase64: 'A'.repeat(256) },
+      { 'x-booth-session-token': 'wrong-customer-token' },
+    );
+    expect(unauthRes.statusCode).toBe(401);
+
+    // Generate a real 1.5-second 1280x720@30fps moving test video with FFmpeg
+    const sessionDir = path.resolve(process.cwd(), '.booth-runtime', 'sessions', sessionId);
+    const sampleMp4 = path.join(sessionDir, 'test-input.mp4');
+    await execFileAsync(getFfmpegBin(), [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=1280x720:rate=30:duration=1.5',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      sampleMp4,
+    ]);
+    const videoBase64 = fs.readFileSync(sampleMp4).toString('base64');
+    fs.rmSync(sampleMp4, { force: true });
+
+    const rawRes = await invokeBoothApi(
+      'POST',
+      `/api/booth/session/${sessionId}/raw-video`,
+      {
+        videoBase64,
+        videoMimeType: 'video/mp4',
+        mirrored: false,
+        durationMs: 1500,
+        cameraWidth: 1280,
+        cameraHeight: 720,
+        cameraFps: 30,
+        slotWindows: [{ slotId: 0, startTimeMs: 0, endTimeMs: 1500 }],
+      },
+      { 'x-booth-session-token': token },
+    );
+    expect(rawRes.statusCode).toBe(200);
+    expect(rawRes.json.ffmpegAvailable).toBe(true);
+    expect(rawRes.json.sourceFps).toBe(30);
+    expect(rawRes.json.slotFrames[0].length).toBeGreaterThanOrEqual(40);
+
+    // Submit 30 extracted frames as 30 FPS framed sequence
+    const slotDir = path.join(sessionDir, 'work', 'slot-0');
+    const frameFiles = rawRes.json.slotFrames[0].slice(0, 30);
+    const framesBase64 = frameFiles.map((f) => fs.readFileSync(path.join(slotDir, f)).toString('base64'));
+
+    const framedRes = await invokeBoothApi(
+      'POST',
+      `/api/booth/session/${sessionId}/framed-frames`,
+      {
+        framesBase64,
+        fps: 30,
+        width: 590,
+        height: 1770,
+      },
+      { 'x-booth-session-token': token },
+    );
+    expect(framedRes.statusCode).toBe(200);
+    expect(framedRes.json.session.liveVideoJob.status).toBe('ready');
+
+    // Verify BOTH MP4 files exist in isolated session dir and pass real ffprobe + faststart checks!
+    const rawMp4Probe = await probeMediaFile(path.join(sessionDir, 'cekreklabs-live-raw.mp4'));
+    const framedMp4Probe = await probeMediaFile(path.join(sessionDir, 'cekreklabs-live-framed.mp4'));
+
+    expect(rawMp4Probe.width).toBe(1280);
+    expect(rawMp4Probe.height).toBe(720);
+    expect(rawMp4Probe.codec).toBe('h264');
+    expect(rawMp4Probe.pixFmt).toBe('yuv420p');
+    expect(rawMp4Probe.audioStreams).toBe(0);
+    expect(rawMp4Probe.hasFastStart).toBe(true);
+    expect(rawMp4Probe.effectiveFps).toBeGreaterThanOrEqual(28);
+
+    expect(framedMp4Probe.codec).toBe('h264');
+    expect(framedMp4Probe.pixFmt).toBe('yuv420p');
+    expect(framedMp4Probe.audioStreams).toBe(0);
+    expect(framedMp4Probe.hasFastStart).toBe(true);
+    expect(framedMp4Probe.frameCount).toBe(30);
+    expect(framedMp4Probe.effectiveFps).toBeGreaterThanOrEqual(28);
+
+    // ZERO GIF files created anywhere & temporary work/ folder cleaned up!
+    const sessionFiles = fs.readdirSync(sessionDir);
+    expect(sessionFiles.some((f) => f.endsWith('.gif'))).toBe(false);
+    expect(fs.existsSync(path.join(sessionDir, 'work'))).toBe(false);
+  }, 60_000);
+});

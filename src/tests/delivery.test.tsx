@@ -121,7 +121,7 @@ describe('SendPhotoPage & ThankYouPage Parallel Delivery & Honest Status', () =>
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('BLOCKPHOTO')).toBeInTheDocument();
+    expect(screen.getByText('CEKREKLABS')).toBeInTheDocument();
     expect(screen.getByText('Bawa Pulang Kenanganmu!')).toBeInTheDocument();
     expect(screen.getByTestId('print-status-badge').dataset.printStatus).toBe('printing');
     expect(screen.getByRole('button', { name: /lewati/i })).toBeInTheDocument();

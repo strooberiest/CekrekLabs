@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- CekrekLabs sharp 90-degree LEGO brick favicon -->
+  <rect x="0" y="0" width="64" height="64" fill="#0872BE" />
+  <!-- Top-left subtle highlight & bottom-right bevel -->
+  <rect x="0" y="0" width="64" height="3" fill="#4BA8EA" />
+  <rect x="0" y="0" width="3" height="64" fill="#4BA8EA" />
+  <rect x="0" y="61" width="64" height="3" fill="#054C80" />
+  <rect x="61" y="0" width="3" height="64" fill="#054C80" />
+  <!-- Inner yellow 2x2 brick -->
+  <rect x="10" y="10" width="44" height="44" fill="#FFCC13" />
+  <rect x="10" y="10" width="44" height="2.5" fill="#FFF1A8" />
+  <rect x="10" y="10" width="2.5" height="44" fill="#FFF1A8" />
+  <rect x="10" y="51.5" width="44" height="2.5" fill="#C49600" />
+  <rect x="51.5" y="10" width="2.5" height="44" fill="#C49600" />
+  <!-- 4 raised circular studs with short lower-right shadows -->
+  <circle cx="23.5" cy="23.5" r="6.2" fill="#C49600" />
+  <circle cx="22" cy="22" r="6" fill="#FFCC13" stroke="#FFF2AD" stroke-width="1.2" />
+  <circle cx="43.5" cy="23.5" r="6.2" fill="#C49600" />
+  <circle cx="42" cy="22" r="6" fill="#FFCC13" stroke="#FFF2AD" stroke-width="1.2" />
+  <circle cx="23.5" cy="43.5" r="6.2" fill="#C49600" />
+  <circle cx="22" cy="42" r="6" fill="#FFCC13" stroke="#FFF2AD" stroke-width="1.2" />
+  <circle cx="43.5" cy="43.5" r="6.2" fill="#C49600" />
+  <circle cx="42" cy="42" r="6" fill="#FFCC13" stroke="#FFF2AD" stroke-width="1.2" />
+  <!-- Red shutter center dot accent -->
+  <rect x="27" y="27" width="10" height="10" fill="#E52420" />
+</svg>

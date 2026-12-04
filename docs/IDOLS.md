@@ -1,6 +1,6 @@
 # Snap With Your Idol — Panduan Aset & Penggunaan (`docs/IDOLS.md`)
 
-Fitur **Snap With Your Idol** memungkinkan pengguna berfoto secara lokal melalui webcam bersama overlay PNG transparan idol favorit mereka di dalam frame photobox blockphoto.
+Fitur **Snap With Your Idol** memungkinkan pengguna berfoto secara lokal melalui webcam bersama overlay PNG transparan idol favorit mereka di dalam frame photobox CekrekLabs.
 
 ---
 
@@ -79,6 +79,6 @@ Fitur **Snap With Your Idol** kini terintegrasi langsung sebagai panel opsional 
 - Saat foto diambil atau di-export, Canvas 2D compositor menjalankan pipeline terpadu:
   1. **Layer 1 + Layer 2**: Foto pengguna (crop & mirror) + PNG transparan idol (posisi X/Y, zoom, flip independen dari mirror) digabung ke satu buffer slot.
   2. **Unified Filter**: Filter yang dipilih diterapkan ke gabungan pengguna + idol secara bersamaan sehingga warna keduanya menyatu.
-  3. **Layer 3**: Artwork frame asli blockphoto dirender di atas tanpa terkena filter warna (resolusi asli tetap utuh).
+  3. **Layer 3**: Artwork frame asli CekrekLabs dirender di atas tanpa terkena filter warna (resolusi asli tetap utuh).
 
 Seluruh proses berjalan 100% lokal di perangkat pengguna. Foto pengguna tidak pernah dikirim ke server mana pun.

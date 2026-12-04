@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { computeStickerBox } from '../features/stickers/stickerGeometry';
 import {
-  BLOCKPHOTO_STICKER_MIME,
+  CEKREKLABS_STICKER_MIME,
   extractImageUrlFromDataTransfer,
   loadStickersFromDataTransfer,
 } from '../features/stickers/stickerLoader';
@@ -105,7 +105,7 @@ describe('Sticker Geometry & DataTransfer Extraction', () => {
       files: [],
       items: [],
       getData: (type: string) =>
-        type === BLOCKPHOTO_STICKER_MIME
+        type === CEKREKLABS_STICKER_MIME
           ? JSON.stringify({
               id: 'stk-0001-image-001',
               src: '/stickers/full/pastel/stk-0001-image-001.webp',

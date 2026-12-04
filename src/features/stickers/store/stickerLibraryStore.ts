@@ -3,8 +3,8 @@ import { create } from 'zustand';
 import type { StickerManifest } from '../types';
 import { id } from '../../../i18n';
 
-const FAVORITES_KEY = 'blockphoto:sticker-favorites:v1';
-const RECENT_KEY = 'blockphoto:sticker-recent:v1';
+const FAVORITES_KEY = 'cekreklabs:sticker-favorites:v1';
+const RECENT_KEY = 'cekreklabs:sticker-recent:v1';
 const MAX_RECENT = 48;
 
 function loadStoredIds(key: string): string[] {

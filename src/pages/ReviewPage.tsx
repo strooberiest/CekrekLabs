@@ -15,6 +15,8 @@ import {
   Minus,
   MoveLeft,
   MoveRight,
+  Pause,
+  Play,
   Plus,
   Printer,
   Redo2,
@@ -46,6 +48,10 @@ import {
   buildOriginalSessionPhotosPayload,
   createCanvasPreviewJpeg,
 } from '../features/delivery/previewThumbs';
+import {
+  hasAnyLivePhotoMotion,
+  startBackgroundLiveVideoJob,
+} from '../features/livePhoto/liveVideoJobManager';
 import { useIdolManifest } from '../features/idols/hooks/useIdolManifest';
 import { findMemberByIds } from '../features/idols/services/idolManifest';
 import { useIdolStore } from '../features/idols/store/idolStore';
@@ -118,6 +124,9 @@ export const ReviewPage: React.FC = () => {
   const sessionId = useSessionStore((s) => s.sessionId);
   const selectedFrameId = useSessionStore((s) => s.selectedFrameId);
   const photos = useSessionStore((s) => s.photos);
+  const livePhotos = useSessionStore((s) => s.livePhotos);
+  const rawSessionRecording = useSessionStore((s) => s.rawSessionRecording);
+  const retakeLiveRecordings = useSessionStore((s) => s.retakeLiveRecordings);
   const crops = useSessionStore((s) => s.crops);
   const filter = useSessionStore((s) => s.filter);
   const filterIntensity = useSessionStore((s) => s.filterIntensity);
@@ -191,6 +200,7 @@ export const ReviewPage: React.FC = () => {
   const [adjustScope, setAdjustScope] = useState<'all' | 'slot'>('all');
   const [filterScope, setFilterScope] = useState<'all' | 'slot'>('all');
   const [comparingBefore, setComparingBefore] = useState(false);
+  const [playingLive, setPlayingLive] = useState(false);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
   const [stickerStatus, setStickerStatus] = useState<string | null>(null);
   const [stickerError, setStickerError] = useState<string | null>(null);
@@ -492,6 +502,8 @@ export const ReviewPage: React.FC = () => {
   if (!frame || !areAllSlotsFilled(frame.id, photos)) return null;
 
   const safeActiveSlot = Math.min(activeSlot, frame.slots.length - 1);
+  const hasLivePhoto = hasAnyLivePhotoMotion(livePhotos, frame.slots.length);
+  const isLivePlaying = playingLive && hasLivePhoto;
   const activeCrop = crops[safeActiveSlot] ?? DEFAULT_CROP;
   const activeIdolOverlay = frameSupportsIdol ? (slotOverlays[safeActiveSlot] ?? null) : null;
   const hasActiveIdol = Boolean(idolMember && Object.values(slotOverlays).some(Boolean));
@@ -648,7 +660,16 @@ export const ReviewPage: React.FC = () => {
           });
         });
 
-      // 5) Immediately navigate customer to /send-photo without waiting for printer completion
+      // 4b) Start independent background HD MP4 Live Photo processing (cekreklabs-live-raw.mp4 + cekreklabs-live-framed.mp4; never delays printing!)
+      void startBackgroundLiveVideoJob({
+        sessionId: activeSessionId,
+        composeOptions: buildComposeOptions(),
+        livePhotos,
+        rawSessionRecording,
+        retakeLiveRecordings,
+      });
+
+      // 5) Immediately navigate customer to /send-photo without waiting for printer or GIF encoding
       navigate('/send-photo');
     } catch (err) {
       const msg = err instanceof Error ? err.message : id.editor.preparePrintError;
@@ -831,6 +852,15 @@ export const ReviewPage: React.FC = () => {
                 {id.editor.beforeBadge}
               </span>
             )}
+            {isLivePlaying && (
+              <span
+                data-testid="live-preview-active-badge"
+                className="pointer-events-none absolute right-2 top-2 z-30 inline-flex items-center gap-1.5 bg-[#E52420]/92 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-widest text-[#FFF9EB] shadow-[0_4px_10px_rgba(0,0,0,0.35)]"
+              >
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#FFCC13]" aria-hidden="true" />
+                {id.editor.livePlayingBadge}
+              </span>
+            )}
             <div
               data-testid="canvas-zoom-stage"
               data-zoom-percent={Math.round(canvasZoom * 100)}
@@ -872,6 +902,8 @@ export const ReviewPage: React.FC = () => {
                 onStickerTransformStart={pushHistorySnapshot}
                 onDropStickerData={(dt, nx, ny) => void handleDropStickerData(dt, nx, ny)}
                 previewMaxDimension={Math.min(1440, Math.round(760 * Math.max(1, canvasZoom)))}
+                livePhotos={livePhotos}
+                isPlayingLive={isLivePlaying}
                 className="h-full w-full"
               />
             </div>
@@ -935,6 +967,29 @@ export const ReviewPage: React.FC = () => {
               <Maximize2 className="h-3 w-3" />
               <span>{id.editor.fitToScreen}</span>
             </button>
+
+            {hasLivePhoto && (
+              <button
+                type="button"
+                data-testid="review-live-play-toggle"
+                aria-pressed={isLivePlaying}
+                aria-label={isLivePlaying ? id.editor.livePauseAria : id.editor.livePlayAria}
+                title={isLivePlaying ? id.editor.livePauseTitle : id.editor.livePlayTitle}
+                onClick={() => setPlayingLive((v) => !v)}
+                className={`inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[10px] font-extrabold uppercase tracking-wider transition-colors ${
+                  isLivePlaying
+                    ? 'bg-[#E52420] text-[#FFF9EB] hover:brightness-110'
+                    : 'bg-[#219B20] text-[#FFF9EB] hover:brightness-110'
+                }`}
+              >
+                {isLivePlaying ? (
+                  <Pause className="h-3 w-3 fill-current" />
+                ) : (
+                  <Play className="h-3 w-3 fill-current" />
+                )}
+                <span>{isLivePlaying ? id.editor.livePauseLabel : id.editor.livePlayLabel}</span>
+              </button>
+            )}
           </div>
 
           {/* Compact Contextual Slot Bar */}

@@ -7,8 +7,17 @@ export interface CameraDeviceInfo {
   label: string;
 }
 
+export interface CameraTrackSettings {
+  width: number;
+  height: number;
+  frameRate: number;
+  deviceId?: string;
+}
+
 export interface UseCameraResult {
   videoRef: React.RefObject<HTMLVideoElement>;
+  streamRef: React.RefObject<MediaStream | null>;
+  cameraSettings: CameraTrackSettings | null;
   isReady: boolean;
   isLoading: boolean;
   error: string | null;
@@ -31,6 +40,7 @@ export function useCamera(): UseCameraResult {
   const [devices, setDevices] = useState<CameraDeviceInfo[]>([]);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
+  const [cameraSettings, setCameraSettings] = useState<CameraTrackSettings | null>(null);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -46,6 +56,7 @@ export function useCamera(): UseCameraResult {
     if (mountedRef.current) {
       setIsReady(false);
       setIsLoading(false);
+      setCameraSettings(null);
     }
   }, []);
 
@@ -86,8 +97,18 @@ export function useCamera(): UseCameraResult {
 
       const targetFacing = overrideFacing ?? facingMode;
       const videoConstraints: MediaTrackConstraints = deviceId
-        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }
-        : { facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 960 } };
+        ? {
+            deviceId: { exact: deviceId },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 },
+          }
+        : {
+            facingMode: { ideal: targetFacing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 },
+          };
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -137,6 +158,19 @@ export function useCamera(): UseCameraResult {
         }
 
         if (mountedRef.current) {
+          const settings = track?.getSettings?.();
+          const actualW = settings?.width || video?.videoWidth || 1280;
+          const actualH = settings?.height || video?.videoHeight || 720;
+          const actualFps =
+            typeof settings?.frameRate === 'number' && settings.frameRate > 0
+              ? Math.round(settings.frameRate * 100) / 100
+              : 30;
+          setCameraSettings({
+            width: actualW,
+            height: actualH,
+            frameRate: actualFps,
+            deviceId: settings?.deviceId,
+          });
           setIsReady(true);
           setIsLoading(false);
           setFacingMode(targetFacing);
@@ -257,6 +291,8 @@ export function useCamera(): UseCameraResult {
 
   return {
     videoRef,
+    streamRef,
+    cameraSettings,
     isReady,
     isLoading,
     error,

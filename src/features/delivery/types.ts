@@ -1,3 +1,5 @@
+import type { LiveVideoJobState } from '../livePhoto/types';
+
 export type PrintJobStatus =
   | 'idle'
   | 'preparing'
@@ -53,6 +55,7 @@ export interface BoothRemoteSession {
   createdAt: number;
   printJob: PrintJobState;
   emailJob: EmailJobState;
+  liveVideoJob?: LiveVideoJobState;
   customerClosed: boolean;
 }
 

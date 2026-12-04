@@ -110,7 +110,7 @@ export const CameraMachineHeader3D: React.FC<CameraMachineHeaderProps> = (props)
     return (
       <div className="flex items-center justify-between rounded-t-2xl border-x-[3px] border-t-[3px] border-[#222222] bg-[#087BB8] px-4 py-2.5 text-white">
         <span className="font-display text-sm font-bold uppercase tracking-wider">
-          blockphoto booth
+          CekrekLabs Booth
         </span>
         <div className="flex items-center gap-1.5">
           {Array.from({ length: props.totalSlots }).map((_, idx) => (

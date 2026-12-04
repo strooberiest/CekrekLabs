@@ -287,6 +287,14 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Subtle centered copyright footer (homepage only; never intrudes on booth/editor) */}
+      <footer
+        aria-label="Hak cipta CekrekLabs"
+        className="pt-2 text-center text-xs font-medium tracking-wide text-[#E6F4FF]/85"
+      >
+        <p data-testid="homepage-copyright">{id.meta.copyright()}</p>
+      </footer>
     </BaseplateBoard>
   );
 };

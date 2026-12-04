@@ -9,7 +9,7 @@ export function exampleImageWatchPlugin() {
   const watchedNames = new Set(['example.jpeg', 'example.jpg', 'example.png', 'example.webp']);
 
   return {
-    name: 'blockphoto-example-image-watch',
+    name: 'cekreklabs-example-image-watch',
     configureServer(server) {
       server.watcher.add(assetsDir);
 

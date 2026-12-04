@@ -17,7 +17,7 @@ const SUBCATEGORY_TONE_CYCLE: BrickTone[] = ['yellow', 'orange', 'purple', 'gree
 
 /**
  * V3 Hierarchical BrickNav:
- * - 4 main 2×4 LEGO navigation bricks: BLOCKPHOTO, FRAMES, HOW IT WORKS, CATEGORIES
+ * - 4 main 2×4 LEGO navigation bricks: CEKREKLABS, BINGKAI, CARA PAKAI, KATEGORI
  * - Interactive 2-column Brick Mega Menu on desktop (Left: main categories, Right: subcategories)
  * - Expandable brick accordion on mobile
  * - Dynamic categories/subcategories driven directly from src/data/frames.json
@@ -113,7 +113,7 @@ export const Navbar: React.FC = () => {
         aria-label={id.navbar.ariaPrimary}
         className="pointer-events-auto mx-auto flex max-w-6xl items-center justify-center"
       >
-        {/* Desktop: 4 Centered Chunky 2×4 Bricks — BLOCKPHOTO, BINGKAI, CARA PAKAI, KATEGORI */}
+        {/* Desktop: 4 Centered Chunky 2×4 Bricks — CEKREKLABS, BINGKAI, CARA PAKAI, KATEGORI */}
         <div className="mx-auto hidden w-full max-w-4xl grid-cols-4 gap-5 md:grid lg:gap-6">
           <BrickButton
             label={id.navbar.brand}

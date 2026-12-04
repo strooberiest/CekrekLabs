@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Automated local sticker pipeline for blockphoto:
+Automated local sticker pipeline for CekrekLabs:
 1. Safely extracts stiker.zip into assets/raw-stickers/ (Zip-Slip protected, original zip untouched).
 2. Recursively scans all images across subfolders (.webp, .png, .jpg, .jpeg, .gif).
 3. Deduplicates exact SHA-256 files and visual near-duplicates (64-bit dHash on 24x24 pixels).

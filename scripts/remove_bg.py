@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-blockphoto — Local Studio Background Remover (Python 3 + NumPy + macOS sips).
+CekrekLabs — Local Studio Background Remover (Python 3 + NumPy + macOS sips).
 Converts JPEG/WebP/opaque PNG to a crisp transparent RGBA PNG without needing
 external ML downloads or Xcode. Original input files are NEVER modified.
 

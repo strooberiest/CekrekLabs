@@ -1,5 +1,5 @@
 /**
- * blockphoto Google SMTP Email Service (Nodemailer direct SMTP client)
+ * CekrekLabs Google SMTP Email Service (Nodemailer direct SMTP client)
  *
  * - Connects directly to smtp.gmail.com (port 465, SSL/TLS) via Nodemailer.
  * - Server-side ONLY: reads non-VITE_ env variables from .env / .env.local.
@@ -8,8 +8,9 @@
  * - NEVER logs SMTP_PASS or raw photo binary/base64 contents.
  * - Embeds lightweight aspect-ratio-preserving inline CID previews for the final photo strip
  *   and all original shots directly inside a minimalist Gmail-compatible HTML email.
- * - Attaches full-resolution `blockphoto-framed.png` plus untouched original captures
- *   (`original-01.jpg` / `original-01.png`, etc.) without re-compression.
+ * - Attaches full-resolution `cekreklabs-framed.png`, untouched original captures
+ *   (`cekreklabs-raw-01.jpg`, `cekreklabs-raw-02.jpg`, ...), and HD MP4 videos
+ *   (`cekreklabs-live-framed.mp4`, `cekreklabs-live-raw.mp4`) without re-compression.
  * - Checks full MIME + base64 encoded message size against Gmail's 25 MB limit and safely
  *   splits into sequential emails if needed so customer photos are NEVER silently dropped.
  * - Enforces sliding-window rate limiting and strict SMTP acceptance verification.
@@ -24,9 +25,12 @@ const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 const RIFF_MAGIC = Buffer.from('RIFF', 'ascii');
 const WEBP_MAGIC = Buffer.from('WEBP', 'ascii');
+const FTYP_MAGIC = Buffer.from('ftyp', 'ascii');
 
-export const FRAMED_ATTACHMENT_FILENAME = 'hasil-foto.png';
-export const DEFAULT_EMAIL_SUBJECT = 'Fotomu dari blockphoto sudah siap!';
+export const FRAMED_ATTACHMENT_FILENAME = 'cekreklabs-framed.png';
+export const LIVE_FRAMED_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-framed.mp4';
+export const LIVE_RAW_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-raw.mp4';
+export const DEFAULT_EMAIL_SUBJECT = 'Hasil fotomu dari CekrekLabs sudah siap!';
 export const GMAIL_SMTP_HARD_LIMIT_BYTES = 25 * 1024 * 1024; // 25 MiB
 export const SAFE_EMAIL_MIME_BUDGET_BYTES = 22 * 1024 * 1024; // 22 MiB safety buffer
 
@@ -280,16 +284,29 @@ export function detectImageMimeFromBuffer(buf) {
   return null;
 }
 
+/**
+ * Detects real media MIME type (image or MP4 video) directly from binary magic bytes.
+ */
+export function detectMediaMimeFromBuffer(buf) {
+  const imgMime = detectImageMimeFromBuffer(buf);
+  if (imgMime) return imgMime;
+  if (Buffer.isBuffer(buf) && buf.length >= 12 && buf.subarray(4, 8).equals(FTYP_MAGIC)) {
+    return 'video/mp4';
+  }
+  return null;
+}
+
 export function mimeTypeToExtension(mimeType) {
   const m = String(mimeType || '').toLowerCase();
   if (m === 'image/png') return 'png';
   if (m === 'image/webp') return 'webp';
+  if (m === 'video/mp4') return 'mp4';
   return 'jpg';
 }
 
 export function buildOriginalFilename(oneBasedIndex, mimeType) {
   const num = String(Math.max(1, Number(oneBasedIndex) || 1)).padStart(2, '0');
-  return `foto-asli-${num}.${mimeTypeToExtension(mimeType)}`;
+  return `cekreklabs-raw-${num}.${mimeTypeToExtension(mimeType)}`;
 }
 
 /**
@@ -362,6 +379,19 @@ export function readImageDimensions(buf) {
 }
 
 /**
+ * Validates that an MP4 video buffer is a real ISO BMFF (`ftyp`) file.
+ */
+export function validateMp4AttachmentBuffer(mp4Buffer) {
+  if (!Buffer.isBuffer(mp4Buffer) || mp4Buffer.length < 64) {
+    throw new Error('Live Photo MP4 attachment is missing or empty.');
+  }
+  if (!mp4Buffer.subarray(4, 8).equals(FTYP_MAGIC)) {
+    throw new Error('Live Photo MP4 attachment is not a valid MP4 video file.');
+  }
+  return mp4Buffer.length;
+}
+
+/**
  * Validates any image buffer (PNG/JPEG/WebP) and returns detected canonical MIME type.
  */
 export function validateImageBuffer(buf, label = 'Photo attachment') {
@@ -390,6 +420,11 @@ export function assertEmailBatchIntegrity(batch) {
       'Email batch integrity failed: HTML contains forbidden localhost, blob, file, or data URI image src.',
     );
   }
+  if (/<video\b/i.test(batch.html)) {
+    throw new Error(
+      'Email batch integrity failed: HTML must not embed <video> tags (Gmail does not support HTML video players).',
+    );
+  }
 
   const attachments = Array.isArray(batch.attachments) ? batch.attachments : [];
   const inlineMap = new Map();
@@ -400,10 +435,12 @@ export function assertEmailBatchIntegrity(batch) {
         `Email batch integrity failed: attachment "${part.filename || part.cid || 'unknown'}" has empty or invalid Buffer.`,
       );
     }
-    const realMime = detectImageMimeFromBuffer(part.content);
+    const realMime = part.cid
+      ? detectImageMimeFromBuffer(part.content)
+      : detectMediaMimeFromBuffer(part.content);
     if (!realMime) {
       throw new Error(
-        `Email batch integrity failed: attachment "${part.filename || part.cid || 'unknown'}" is not a valid binary image.`,
+        `Email batch integrity failed: attachment "${part.filename || part.cid || 'unknown'}" is not a valid binary media file.`,
       );
     }
     if (part.contentType && part.contentType.toLowerCase() !== realMime) {
@@ -569,8 +606,8 @@ function normalizeRecipientList(list) {
 function logSmtpDeliveryResult(telemetry, isError = false) {
   const logger = isError ? console.error : console.log;
   const header = isError
-    ? '[blockphoto][SMTP][FAILED]'
-    : '[blockphoto][SMTP][DELIVERED]';
+    ? '[cekreklabs][SMTP][FAILED]'
+    : '[cekreklabs][SMTP][DELIVERED]';
   const attachmentSummary =
     Array.isArray(telemetry.attachments) && telemetry.attachments.length > 0
       ? telemetry.attachments
@@ -611,10 +648,12 @@ function logSmtpDeliveryResult(telemetry, isError = false) {
  * - Light & Dark mode friendly contrast, NO CSS Grid, NO JS, NO iframe, NO external CSS, NO tracking pixels.
  * - Compact lines keep every `src="cid:..."` completely unbroken in Quoted-Printable MIME.
  */
-export function buildBlockphotoEmailHtml({
+export function buildCekrekLabsEmailHtml({
   framedCid,
   framedPreviewWidth,
   framedPreviewHeight,
+  hasFramedMp4Attachment = false,
+  hasRawMp4Attachment = false,
   originalPreviews = [],
   frameName = '',
   sessionDateLabel = '',
@@ -628,6 +667,38 @@ export function buildBlockphotoEmailHtml({
     const ratio = framedPreviewWidth / framedPreviewHeight;
     stripMaxWidth = ratio >= 0.9 ? 480 : ratio >= 0.6 ? 400 : 320;
   }
+
+  const hasAnyLiveVideo = Boolean(hasFramedMp4Attachment || hasRawMp4Attachment);
+
+  const liveVideoListItems = [];
+  if (hasFramedMp4Attachment) {
+    liveVideoListItems.push(
+      `<tr><td style="padding:6px 0;font-size:13px;line-height:1.5;color:#17222C;"><strong>Video Live Photo dengan Bingkai:</strong> <span style="color:#475569;">${LIVE_FRAMED_MP4_ATTACHMENT_FILENAME} (versi bergerak lengkap dengan bingkai &amp; hasil edit)</span></td></tr>`,
+    );
+  }
+  if (hasRawMp4Attachment) {
+    liveVideoListItems.push(
+      `<tr><td style="padding:6px 0;font-size:13px;line-height:1.5;color:#17222C;"><strong>Video Live Photo Raw (Satu Sesi Utuh):</strong> <span style="color:#475569;">${LIVE_RAW_MP4_ATTACHMENT_FILENAME} (rekaman kamera asli utuh tanpa bingkai)</span></td></tr>`,
+    );
+  }
+
+  const liveVideoSectionHtml = hasAnyLiveVideo
+    ? [
+        '<tr><td align="center" style="padding:8px 16px 20px;word-break:break-word;overflow-wrap:break-word;">',
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;"><tr>',
+        '<td align="center" style="padding:0 0 12px;">',
+        '<div style="width:36px;height:3px;background-color:#E52420;margin:0 auto 10px;font-size:0;line-height:0;">&nbsp;</div>',
+        '<h2 style="margin:0 0 6px;font-size:17px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Video Live Photo HD (MP4)</h2>',
+        '<p style="margin:0;font-size:13px;line-height:1.55;color:#475569;">Video Live Photo kualitas HD tersedia pada lampiran di bawah email ini dan siap diputar di Android, iPhone, Windows, maupun macOS.</p>',
+        '</td></tr>',
+        '<tr><td style="background-color:#FAF8F2;border:1px solid #E5DFD0;padding:12px 16px;">',
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">',
+        liveVideoListItems.join('\n'),
+        '</table></td></tr>',
+        '</table>',
+        '</td></tr>',
+      ].join('\n')
+    : '';
 
   // Responsive table-based 2-column grid for "Foto Aslimu" (zero fixed img width -> zero mobile overflow)
   let originalsGridHtml = '';
@@ -674,7 +745,8 @@ export function buildBlockphotoEmailHtml({
       '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">',
       '<tr><td align="center" style="padding:0 0 12px;">',
       '<div style="width:36px;height:3px;background-color:#0872BE;margin:0 auto 10px;font-size:0;line-height:0;">&nbsp;</div>',
-      '<h2 style="margin:0;font-size:17px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Foto Aslimu</h2>',
+      '<h2 style="margin:0 0 6px;font-size:17px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Versi Asli / Raw</h2>',
+      '<p style="margin:0;font-size:13px;line-height:1.5;color:#475569;">Foto asli tiap slot tanpa bingkai ikut terlampir utuh dengan kualitas penuh.</p>',
       '</td></tr></table>',
       '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;border-collapse:collapse;">',
       rows.join('\n'),
@@ -707,15 +779,23 @@ export function buildBlockphotoEmailHtml({
     '</tr></table></td></tr>',
   ].join('\n');
 
+  const currentYear = new Date().getFullYear();
+
   const brandBadgeHtml = [
     '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto 16px;border-collapse:collapse;"><tr>',
     '<td style="background-color:#FFCC13;padding:7px 16px;border-top:2px solid #FFF2A6;border-left:2px solid #FFF2A6;border-right:2px solid #C99B00;border-bottom:3px solid #C99B00;">',
-    '<span style="font-size:13px;font-weight:900;letter-spacing:2px;color:#17222C;text-transform:uppercase;">BLOCKPHOTO</span>',
+    '<span style="font-size:13px;font-weight:900;letter-spacing:2px;color:#17222C;text-transform:uppercase;">CEKREKLABS</span>',
     '</td></tr></table>',
   ].join('\n');
 
   // Continuation email (Part 2..N when total attachment size exceeds Gmail 25 MB limit)
   if (partNumber > 1) {
+    const continuationTitle = hasAnyLiveVideo
+      ? 'Video Live Photo HD (MP4) & Lanjutan Lampiran'
+      : 'Lanjutan Versi Asli / Raw';
+    const continuationDesc = hasAnyLiveVideo
+      ? 'Agar seluruh foto HD dan video MP4 tetap tajam tanpa penurunan kualitas sesuai batas ukuran email, file ini kami kirimkan terpisah di email ini.'
+      : 'Agar semua foto tetap dalam resolusi HD penuh sesuai batas ukuran email, sisa foto asli (raw) kamu kami lampirkan di email ini.';
     return [
       '<!DOCTYPE html>',
       '<html lang="id">',
@@ -727,14 +807,15 @@ export function buildBlockphotoEmailHtml({
       topBarHtml,
       '<tr><td align="center" style="padding:24px 16px 12px;word-break:break-word;overflow-wrap:break-word;">',
       brandBadgeHtml,
-      '<h1 style="margin:0 0 8px;font-size:21px;line-height:1.3;font-weight:800;color:#17222C;">Lanjutan Foto Aslimu</h1>',
-      '<p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">Agar semua foto tetap dalam resolusi HD penuh sesuai batas ukuran email, sisa foto aslimu kami lampirkan di email ini.</p>',
+      `<h1 style="margin:0 0 8px;font-size:21px;line-height:1.3;font-weight:800;color:#17222C;">${continuationTitle}</h1>`,
+      `<p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">${continuationDesc}</p>`,
       splitNoticeHtml,
       '</td></tr>',
+      liveVideoSectionHtml,
       originalsGridHtml,
       '<tr><td align="center" style="padding:16px;border-top:1px solid #E2E8F0;word-break:break-word;">',
-      '<p style="margin:0 0 6px;font-size:13px;line-height:1.5;color:#475569;">Foto resolusi HD tersedia pada lampiran di bawah email ini.</p>',
-      '<p style="margin:0;font-size:13px;font-weight:800;color:#17222C;">CekrekLabs &middot; blockphoto</p>',
+      '<p style="margin:0 0 6px;font-size:13px;line-height:1.5;color:#475569;">Terima kasih sudah mengabadikan momen bersama CekrekLabs.</p>',
+      `<p style="margin:0;font-size:12px;font-weight:600;color:#64748B;">&copy; ${currentYear} Chalisa Riani Putri &mdash; CekrekLabs.</p>`,
       '</td></tr>',
       '</table></td></tr></table>',
       '</body></html>',
@@ -760,54 +841,78 @@ export function buildBlockphotoEmailHtml({
     '<tr><td align="center" style="padding:24px 16px 14px;word-break:break-word;overflow-wrap:break-word;">',
     brandBadgeHtml,
     '<h1 style="margin:0 0 8px;font-size:22px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Kenanganmu sudah siap!</h1>',
-    '<p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">Terima kasih sudah mengabadikan momen bersama blockphoto. Ini dia hasil foto yang sudah kamu buat!</p>',
+    '<p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">Terima kasih sudah berfoto bersama CekrekLabs. Kamu mendapatkan <strong>paket lengkap kualitas HD</strong>: hasil akhir dengan bingkai, seluruh foto asli (raw), serta Video Live Photo HD (MP4) pada lampiran email ini!</p>',
     sessionMetaHtml,
     splitNoticeHtml,
     '</td></tr>',
     '<tr><td align="center" style="padding:8px 16px 20px;">',
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;"><tr>',
     '<td align="center" style="padding:0 0 12px;">',
-    '<h2 style="margin:0;font-size:16px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Hasil Foto dengan Bingkai</h2>',
+    '<h2 style="margin:0;font-size:17px;line-height:1.3;font-weight:800;color:#17222C;letter-spacing:-0.2px;">Hasil Fotomu dengan Bingkai</h2>',
     '</td></tr></table>',
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;background-color:#FAF8F2;border:1px solid #E5DFD0;border-collapse:collapse;"><tr>',
     '<td align="center" style="padding:12px;">',
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:${stripMaxWidth}px;margin:0 auto;table-layout:fixed;border-collapse:collapse;"><tr><td align="center">`,
-    `<img src="cid:${escapeHtml(framedCid)}" alt="Hasil foto dengan bingkai blockphoto" style="display:block;width:100%;max-width:100%;height:auto;margin:0 auto;border:0;outline:none;text-decoration:none;" />`,
+    `<img src="cid:${escapeHtml(framedCid)}" alt="Hasil foto dengan bingkai CekrekLabs" style="display:block;width:100%;max-width:100%;height:auto;margin:0 auto;border:0;outline:none;text-decoration:none;" />`,
     '</td></tr></table>',
     '</td></tr></table>',
     '</td></tr>',
+    liveVideoSectionHtml,
     originalsGridHtml,
     '<tr><td align="center" style="padding:16px;border-top:1px solid #E2E8F0;word-break:break-word;overflow-wrap:break-word;">',
-    '<p style="margin:0 0 6px;font-size:13px;line-height:1.55;color:#475569;">Foto resolusi HD lengkap (<strong>hasil-foto.png</strong> dan seluruh foto aslimu) tersedia pada lampiran di bawah email ini.</p>',
-    '<p style="margin:0 0 4px;font-size:13px;line-height:1.5;color:#64748B;">Sampai jumpa di momen berikutnya bersama blockphoto!</p>',
-    '<p style="margin:0;font-size:13px;font-weight:800;color:#17222C;">CekrekLabs</p>',
+    attachedFilenames.length > 0
+      ? `<p style="margin:0 0 6px;font-size:13px;line-height:1.55;color:#475569;">File lengkap (termasuk hasil bingkai HD, foto asli, dan video Live Photo MP4) tersedia pada lampiran di bawah email ini: <strong>${escapeHtml(attachedFilenames.join(', '))}</strong>.</p>`
+      : '<p style="margin:0 0 6px;font-size:13px;line-height:1.55;color:#475569;">Seluruh file foto HD, foto asli, dan video Live Photo MP4 tersedia pada lampiran di bawah email ini.</p>',
+    '<p style="margin:0 0 4px;font-size:13px;line-height:1.5;color:#475569;">Terima kasih sudah mengabadikan momen bersama CekrekLabs.</p>',
+    `<p style="margin:0;font-size:12px;font-weight:600;color:#64748B;">&copy; ${currentYear} Chalisa Riani Putri &mdash; CekrekLabs.</p>`,
     '</td></tr>',
     '</table></td></tr></table>',
     '</body></html>',
   ].join('\n');
 }
 
-export function buildBlockphotoEmailText({
+export function buildCekrekLabsEmailText({
   frameName,
   sessionDateLabel = '',
   attachedFilenames = [],
+  hasFramedMp4 = false,
+  hasRawMp4 = false,
   partNumber = 1,
   totalParts = 1,
 }) {
+  const currentYear = new Date().getFullYear();
   const lines = [
     partNumber === 1
       ? 'Kenanganmu sudah siap!'
-      : `Lanjutan Foto Aslimu dari blockphoto (Bagian ${partNumber} dari ${totalParts})`,
+      : `Lanjutan Foto & Video dari CekrekLabs (Bagian ${partNumber} dari ${totalParts})`,
     '',
     partNumber === 1
-      ? 'Terima kasih sudah mengabadikan momen bersama blockphoto. Ini dia hasil foto yang sudah kamu buat!'
-      : 'Agar semua foto tetap dalam resolusi HD penuh sesuai batas ukuran email, sisa foto aslimu kami lampirkan di email ini.',
+      ? 'Terima kasih sudah berfoto bersama CekrekLabs! Kamu menerima hasil akhir HD dengan bingkai, seluruh foto asli (raw), serta Video Live Photo HD (MP4).'
+      : 'Agar seluruh foto HD dan video MP4 tetap tajam sesuai batas ukuran email, sisa file sesimu kami lampirkan di email ini.',
   ];
+  if (partNumber === 1) {
+    lines.push('', 'Hasil Fotomu dengan Bingkai');
+  }
+  if (hasFramedMp4 || hasRawMp4) {
+    lines.push(
+      '',
+      'Video Live Photo HD (MP4)',
+      ...(hasFramedMp4
+        ? [`- Video Live Photo dengan bingkai (${LIVE_FRAMED_MP4_ATTACHMENT_FILENAME})`]
+        : []),
+      ...(hasRawMp4
+        ? [`- Video Live Photo raw satu sesi utuh (${LIVE_RAW_MP4_ATTACHMENT_FILENAME})`]
+        : []),
+    );
+  }
+  if (attachedFilenames.some((fn) => fn.startsWith('cekreklabs-raw-'))) {
+    lines.push('', 'Versi Asli / Raw', 'Semua foto asli tiap slot tanpa bingkai terlampir utuh.');
+  }
   if (partNumber === 1 && (frameName || sessionDateLabel)) {
     lines.push('', `Sesi: ${[frameName, sessionDateLabel].filter(Boolean).join(' · ')}`);
   }
   if (attachedFilenames.length > 0) {
-    lines.push('', 'Foto HD tersedia pada lampiran:');
+    lines.push('', 'File HD tersedia pada lampiran:');
     for (const fn of attachedFilenames) {
       lines.push(`- ${fn}`);
     }
@@ -816,8 +921,8 @@ export function buildBlockphotoEmailText({
     '',
     'Kalau ada kendala dengan fotomu, balas saja email ini ya.',
     '',
-    'Sampai jumpa di momen berikutnya bersama blockphoto!',
-    'CekrekLabs',
+    'Terima kasih sudah mengabadikan momen bersama CekrekLabs.',
+    `© ${currentYear} Chalisa Riani Putri — CekrekLabs.`,
   );
   return lines.join('\n');
 }
@@ -831,6 +936,8 @@ export function buildBlockphotoEmailText({
 export function planEmailBatches({
   pngBuffer,
   framedPreview = null,
+  framedMp4 = null,
+  rawMp4 = null,
   originals = [],
   frameName = '',
   sessionId = null,
@@ -897,6 +1004,36 @@ export function planEmailBatches({
     );
   }
 
+  // Helper to validate an optional HD MP4 video attachment (`cekreklabs-live-framed.mp4` or `cekreklabs-live-raw.mp4`)
+  const normalizeMp4Input = (input, filename, label) => {
+    if (!input?.buffer || !Buffer.isBuffer(input.buffer) || input.buffer.length < 64) return null;
+    validateMp4AttachmentBuffer(input.buffer);
+    if (estimateEncodedAttachmentBytes(input.buffer) > maxMimeBytes - singlePartReserve) {
+      throw new Error(
+        `${label} (${formatByteSize(input.buffer.length)}) exceeds Gmail SMTP 25 MB limit.`,
+      );
+    }
+    return {
+      attachmentPart: {
+        filename,
+        content: input.buffer,
+        contentType: 'video/mp4',
+        contentDisposition: 'attachment',
+      },
+    };
+  };
+
+  const normalizedFramedMp4 = normalizeMp4Input(
+    framedMp4,
+    LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+    'Framed Live Photo MP4',
+  );
+  const normalizedRawMp4 = normalizeMp4Input(
+    rawMp4,
+    LIVE_RAW_MP4_ATTACHMENT_FILENAME,
+    'Raw Live Photo MP4',
+  );
+
   // Validate each untouched original photo + prepare separate lightweight inline CID preview
   const normalizedOriginals = originals.map((item, idx) => {
     const shotIndex = Number(item.index) || idx + 1;
@@ -948,17 +1085,25 @@ export function planEmailBatches({
     };
   });
 
-  // 1) Try fitting everything into ONE clean email first
-  const allInlineParts = [framedInlinePart, ...normalizedOriginals.map((o) => o.inlinePart)];
+  // 1) Try fitting everything into ONE clean email first (photo thumbnails inline + HD PNG, MP4s, and originals attached)
   const allAttachmentParts = [
     framedAttachment,
+    ...(normalizedFramedMp4 ? [normalizedFramedMp4.attachmentPart] : []),
+    ...(normalizedRawMp4 ? [normalizedRawMp4.attachmentPart] : []),
     ...normalizedOriginals.map((o) => o.attachmentPart),
   ];
   const allFilenames = allAttachmentParts.map((a) => a.filename);
-  const singleHtml = buildBlockphotoEmailHtml({
+  const singleInlineParts = [
+    framedInlinePart,
+    ...normalizedOriginals.map((o) => o.inlinePart),
+  ];
+
+  const singleHtml = buildCekrekLabsEmailHtml({
     framedCid,
     framedPreviewWidth,
     framedPreviewHeight,
+    hasFramedMp4Attachment: Boolean(normalizedFramedMp4),
+    hasRawMp4Attachment: Boolean(normalizedRawMp4),
     originalPreviews: normalizedOriginals.map((o) => o.previewMeta),
     frameName,
     sessionDateLabel: resolvedDateLabel,
@@ -966,17 +1111,19 @@ export function planEmailBatches({
     totalParts: 1,
     attachedFilenames: allFilenames,
   });
-  const singleText = buildBlockphotoEmailText({
+  const singleText = buildCekrekLabsEmailText({
     frameName,
     sessionDateLabel: resolvedDateLabel,
     attachedFilenames: allFilenames,
+    hasFramedMp4: Boolean(normalizedFramedMp4),
+    hasRawMp4: Boolean(normalizedRawMp4),
     partNumber: 1,
     totalParts: 1,
   });
   const singleEstimatedBytes = estimateMimeMessageBytes({
     html: singleHtml,
     text: singleText,
-    attachments: [...allInlineParts, ...allAttachmentParts],
+    attachments: [...singleInlineParts, ...allAttachmentParts],
   });
 
   if (singleEstimatedBytes <= maxMimeBytes) {
@@ -986,27 +1133,51 @@ export function planEmailBatches({
       subject: DEFAULT_EMAIL_SUBJECT,
       html: singleHtml,
       text: singleText,
-      inlineParts: allInlineParts,
+      inlineParts: singleInlineParts,
       attachmentParts: allAttachmentParts,
-      attachments: [...allInlineParts, ...allAttachmentParts],
+      attachments: [...singleInlineParts, ...allAttachmentParts],
       estimatedMimeBytes: singleEstimatedBytes,
     };
     assertEmailBatchIntegrity(singleBatch);
     return [singleBatch];
   }
 
-  // 2) Exceeds Gmail safe 22 MB MIME budget -> split cleanly into sequential parts (NEVER drop photos!)
+  // 2) Exceeds Gmail safe 22 MB MIME budget -> split cleanly into sequential parts (NEVER drop or degrade any photo/video!)
   const draftBatches = [];
 
-  // Part 1 always contains the framed inline preview + all lightweight original previews (if they fit)
-  // + full-res `blockphoto-framed.png`, plus as many full-res originals as fit under budget.
   const baseOverhead = 24 * 1024;
   const part1InlineParts = [framedInlinePart];
   const part1OriginalPreviews = [];
+  let part1HasFramedMp4Att = false;
+  let part1HasRawMp4Att = false;
+  let overflowFramedMp4 = normalizedFramedMp4;
+  let overflowRawMp4 = normalizedRawMp4;
   let part1Bytes =
     baseOverhead +
     estimateEncodedAttachmentBytes(framedInlinePart.content) +
     estimateEncodedAttachmentBytes(framedAttachment.content);
+
+  const part1Attachments = [framedAttachment];
+
+  if (normalizedFramedMp4) {
+    const mp4Bytes = estimateEncodedAttachmentBytes(normalizedFramedMp4.attachmentPart.content);
+    if (part1Bytes + mp4Bytes <= maxMimeBytes) {
+      part1Attachments.push(normalizedFramedMp4.attachmentPart);
+      part1Bytes += mp4Bytes;
+      part1HasFramedMp4Att = true;
+      overflowFramedMp4 = null;
+    }
+  }
+
+  if (normalizedRawMp4) {
+    const mp4Bytes = estimateEncodedAttachmentBytes(normalizedRawMp4.attachmentPart.content);
+    if (part1Bytes + mp4Bytes <= maxMimeBytes) {
+      part1Attachments.push(normalizedRawMp4.attachmentPart);
+      part1Bytes += mp4Bytes;
+      part1HasRawMp4Att = true;
+      overflowRawMp4 = null;
+    }
+  }
 
   // Include lightweight original inline previews in Part 1 when they fit comfortably
   const totalPreviewBytes = normalizedOriginals.reduce(
@@ -1021,7 +1192,6 @@ export function planEmailBatches({
     part1Bytes += totalPreviewBytes;
   }
 
-  const part1Attachments = [framedAttachment];
   const overflowOriginals = [];
 
   for (const o of normalizedOriginals) {
@@ -1037,13 +1207,49 @@ export function planEmailBatches({
   draftBatches.push({
     isMain: true,
     inlineParts: part1InlineParts,
+    hasFramedMp4Att: part1HasFramedMp4Att,
+    hasRawMp4Att: part1HasRawMp4Att,
     originalPreviews: part1OriginalPreviews,
     attachmentParts: part1Attachments,
   });
 
-  // Pack remaining full-res originals into continuation parts
+  // Pack overflow MP4 videos and raw originals cleanly into continuation parts (NEVER dropped!)
   let curBatch = null;
   let curBytes = baseOverhead;
+
+  const startContinuationBatch = () => {
+    curBatch = {
+      isMain: false,
+      inlineParts: [],
+      hasFramedMp4Att: false,
+      hasRawMp4Att: false,
+      originalPreviews: [],
+      attachmentParts: [],
+    };
+    draftBatches.push(curBatch);
+    curBytes = baseOverhead;
+  };
+
+  if (overflowFramedMp4) {
+    const mp4AttBytes = estimateEncodedAttachmentBytes(overflowFramedMp4.attachmentPart.content);
+    if (!curBatch || curBytes + mp4AttBytes > maxMimeBytes) {
+      startContinuationBatch();
+    }
+    curBatch.attachmentParts.push(overflowFramedMp4.attachmentPart);
+    curBatch.hasFramedMp4Att = true;
+    curBytes += mp4AttBytes;
+  }
+
+  if (overflowRawMp4) {
+    const mp4AttBytes = estimateEncodedAttachmentBytes(overflowRawMp4.attachmentPart.content);
+    if (!curBatch || curBytes + mp4AttBytes > maxMimeBytes) {
+      startContinuationBatch();
+    }
+    curBatch.attachmentParts.push(overflowRawMp4.attachmentPart);
+    curBatch.hasRawMp4Att = true;
+    curBytes += mp4AttBytes;
+  }
+
   for (const o of overflowOriginals) {
     const attSize = estimateEncodedAttachmentBytes(o.attachmentPart.content);
     const previewSize =
@@ -1053,14 +1259,7 @@ export function planEmailBatches({
     const itemSize = attSize + previewSize;
 
     if (!curBatch || curBytes + itemSize > maxMimeBytes) {
-      curBatch = {
-        isMain: false,
-        inlineParts: [],
-        originalPreviews: [],
-        attachmentParts: [],
-      };
-      draftBatches.push(curBatch);
-      curBytes = baseOverhead;
+      startContinuationBatch();
     }
 
     if (part1OriginalPreviews.length === 0) {
@@ -1079,10 +1278,12 @@ export function planEmailBatches({
         ? `${DEFAULT_EMAIL_SUBJECT} (${partNumber}/${totalParts})`
         : DEFAULT_EMAIL_SUBJECT;
     const attachedFilenames = batch.attachmentParts.map((a) => a.filename);
-    const html = buildBlockphotoEmailHtml({
+    const html = buildCekrekLabsEmailHtml({
       framedCid,
       framedPreviewWidth,
       framedPreviewHeight,
+      hasFramedMp4Attachment: Boolean(batch.hasFramedMp4Att),
+      hasRawMp4Attachment: Boolean(batch.hasRawMp4Att),
       originalPreviews: batch.originalPreviews,
       frameName,
       sessionDateLabel: resolvedDateLabel,
@@ -1090,10 +1291,16 @@ export function planEmailBatches({
       totalParts,
       attachedFilenames,
     });
-    const text = buildBlockphotoEmailText({
+    const text = buildCekrekLabsEmailText({
       frameName,
       sessionDateLabel: resolvedDateLabel,
       attachedFilenames,
+      hasFramedMp4: Boolean(
+        batch.hasFramedMp4Att || attachedFilenames.includes(LIVE_FRAMED_MP4_ATTACHMENT_FILENAME),
+      ),
+      hasRawMp4: Boolean(
+        batch.hasRawMp4Att || attachedFilenames.includes(LIVE_RAW_MP4_ATTACHMENT_FILENAME),
+      ),
       partNumber,
       totalParts,
     });
@@ -1161,8 +1368,9 @@ export async function verifySmtpConnection() {
 }
 
 /**
- * Sends final HD framed photo (`blockphoto-framed.png`) + untouched original raw captures
- * (`original-01.jpg`/`.png`, ...) with lightweight CID inline previews directly via Google SMTP.
+ * Sends final HD framed photo (`cekreklabs-framed.png`), untouched original raw captures
+ * (`cekreklabs-raw-01.jpg`, ...), and HD MP4 Live Photo videos (`cekreklabs-live-framed.mp4`,
+ * `cekreklabs-live-raw.mp4`) with lightweight CID still thumbnails directly via Google SMTP.
  * Strictly awaits `transporter.sendMail()`, verifies Google SMTP acceptance for the exact
  * recipient, logs sanitized telemetry to terminal, and safely handles multi-part splitting
  * when total MIME size exceeds Gmail's 25 MB limit.
@@ -1171,6 +1379,8 @@ export async function sendSessionDigitalPhoto({
   to,
   pngBuffer,
   framedPreview = null,
+  framedMp4 = null,
+  rawMp4 = null,
   originals = [],
   frameName = '',
   sessionId = null,
@@ -1189,6 +1399,8 @@ export async function sendSessionDigitalPhoto({
   const batches = planEmailBatches({
     pngBuffer,
     framedPreview,
+    framedMp4,
+    rawMp4,
     originals,
     frameName,
     sessionId,
@@ -1311,6 +1523,10 @@ export async function sendSessionDigitalPhoto({
       attachmentSize: totalAttachmentBytes,
       attachments: allAttachments,
       originalCount: originals.length,
+      hasFramedMp4: Boolean(framedMp4?.buffer),
+      framedMp4Size: framedMp4?.buffer?.length || 0,
+      hasRawMp4: Boolean(rawMp4?.buffer),
+      rawMp4Size: rawMp4?.buffer?.length || 0,
       partCount: batches.length,
       completedParts: batches.map((b) => b.partNumber),
       estimatedMimeBytes: batches.reduce((s, b) => s + b.estimatedMimeBytes, 0),

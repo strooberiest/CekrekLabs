@@ -79,6 +79,21 @@
   animation: previewSwapIn 180ms ease-out;
 }
 
+@keyframes countdownPop {
+  0% {
+    opacity: 0.2;
+    transform: scale(1.2);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.countdown-pop {
+  animation: countdownPop 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Fine satin ABS plastic micro-grain (~3% opacity, zero harsh outlines) */
 .plastic-grain {
   background-image:

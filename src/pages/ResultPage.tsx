@@ -72,7 +72,7 @@ export const ResultPage: React.FC = () => {
 
   if (!frame || !exportObjectUrl || !exportBlob) return null;
 
-  const baseFileName = `blockphoto-${frame.id}-${new Date().toISOString().slice(0, 10)}`;
+  const baseFileName = 'cekreklabs-framed';
 
   const handleDownloadPng = () => {
     try {
@@ -120,8 +120,8 @@ export const ResultPage: React.FC = () => {
       const file = new File([exportBlob], `${baseFileName}.png`, { type: 'image/png' });
       if (navigator.share && navigator.canShare?.({ files: [file] })) {
         await navigator.share({
-          title: 'Foto blockphoto',
-          text: 'Abadikan momenmu bersama blockphoto!',
+          title: 'Foto CekrekLabs',
+          text: 'Abadikan Momenmu bersama CekrekLabs!',
           files: [file],
         });
         setFeedback(id.legacy.sharedSuccess);

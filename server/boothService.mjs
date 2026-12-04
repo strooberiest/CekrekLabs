@@ -1,5 +1,5 @@
 /**
- * blockphoto Local Silent Print & Google SMTP Email Delivery Service
+ * CekrekLabs Local Silent Print & Google SMTP Email Delivery Service
  *
  * Security & Reliability Guarantees:
  * - Isolated per-session storage (.booth-runtime/sessions/<sessionId>/)
@@ -9,7 +9,7 @@
  *   PowerShell PrintDocument on Windows) with real honest status tracking
  * - Strictly prevents duplicate print jobs & duplicate email sends
  * - Never auto-retries when previous print status is unknown; operator-only retry on explicit error
- * - Sends ONLY the session's original HD `digital.png` as `blockphoto-photo.png` directly via
+ * - Sends ONLY the session's original HD `digital.png` as `cekreklabs-framed.png` directly via
  *   Google SMTP (Nodemailer) — NEVER exposes an arbitrary open SMTP relay endpoint
  * - Automatic retention cleanup that NEVER deletes files while print or email jobs are active
  */
@@ -20,6 +20,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
+  LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+  LIVE_RAW_MP4_ATTACHMENT_FILENAME,
   buildOriginalFilename,
   detectImageMimeFromBuffer,
   getSmtpConfig,
@@ -28,8 +30,16 @@ import {
   mimeTypeToExtension,
   sendSessionDigitalPhoto,
   syncServerEnvIfChanged,
+  validateMp4AttachmentBuffer,
   validateRecipientEmail,
 } from './emailService.mjs';
+import {
+  checkFfmpegAvailable,
+  encodeFramedSequenceToMp4,
+  encodeRawSessionMp4,
+  extractSlotFramesWithFfmpeg,
+  probeMediaFile,
+} from './ffmpegService.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -63,6 +73,7 @@ fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 const sessions = new Map();
 const activePollers = new Map();
+const activeRawEncodes = new Map();
 
 function sanitizeSessionId(raw) {
   if (typeof raw !== 'string') return null;
@@ -125,7 +136,10 @@ function isJobActive(status) {
     status === 'preparing' ||
     status === 'queued' ||
     status === 'printing' ||
-    status === 'sending'
+    status === 'sending' ||
+    status === 'rendering' ||
+    status === 'encoding' ||
+    status === 'uploading'
   );
 }
 
@@ -136,6 +150,7 @@ function toPublicSessionState(record) {
     createdAt: record.createdAt,
     printJob: { ...record.printJob },
     emailJob: { ...record.emailJob },
+    ...(record.liveVideoJob ? { liveVideoJob: { ...record.liveVideoJob } } : {}),
     customerClosed: Boolean(record.customerClosed),
   };
 }
@@ -348,7 +363,7 @@ async function dispatchPrintJob(record, printFilePath) {
         '-d',
         detectedPrinter,
         '-t',
-        `blockphoto-${record.sessionId}`,
+        `cekreklabs-${record.sessionId}`,
         '-o',
         'media=4x6',
         '-o',
@@ -397,7 +412,11 @@ export function sweepExpiredSessions(now = Date.now()) {
     const record = loadSession(sessionId);
     if (!record) continue;
 
-    if (isJobActive(record.printJob?.status) || isJobActive(record.emailJob?.status)) {
+    if (
+      isJobActive(record.printJob?.status) ||
+      isJobActive(record.emailJob?.status) ||
+      isJobActive(record.liveVideoJob?.status)
+    ) {
       continue;
     }
 
@@ -405,6 +424,7 @@ export function sweepExpiredSessions(now = Date.now()) {
       record.createdAt || 0,
       record.printJob?.updatedAt || 0,
       record.emailJob?.updatedAt || 0,
+      record.liveVideoJob?.updatedAt || 0,
       record.customerClosedAt || 0,
     );
 
@@ -478,6 +498,7 @@ export async function handleBoothApiRequest(req, res) {
       const cfg = getBoothConfig();
       const smtpCfg = getSmtpConfig();
       const detected = await detectTargetPrinter(cfg.printerName);
+      const ffmpegStatus = await checkFfmpegAvailable();
       sendJson(res, 200, {
         ok: true,
         configuredPrinter: cfg.printerName,
@@ -486,6 +507,7 @@ export async function handleBoothApiRequest(req, res) {
         emailEnabled: smtpCfg.enabled,
         smtpHost: smtpCfg.host,
         smtpConfigured: isSmtpReady(),
+        ffmpegAvailable: ffmpegStatus.available,
         retentionMinutes: cfg.retentionMinutes,
       });
       return true;
@@ -597,7 +619,7 @@ export async function handleBoothApiRequest(req, res) {
       const record = {
         sessionId,
         sessionTokenHash: hashToken(sessionToken),
-        frameName: typeof body.frameName === 'string' ? body.frameName : 'blockphoto Strip',
+        frameName: typeof body.frameName === 'string' ? body.frameName : 'CekrekLabs Strip',
         framedPreview: framedPreviewMeta,
         originals: savedOriginals,
         createdAt: now,
@@ -638,6 +660,30 @@ export async function handleBoothApiRequest(req, res) {
           completedParts: [],
           error: null,
           sentAt: null,
+          updatedAt: now,
+        },
+        liveVideoJob: {
+          status: 'idle',
+          progress: 0,
+          framedFilename: LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+          rawFilename: LIVE_RAW_MP4_ATTACHMENT_FILENAME,
+          framedWidth: 0,
+          framedHeight: 0,
+          framedFps: 0,
+          framedFrameCount: 0,
+          framedDurationMs: 0,
+          framedSizeBytes: 0,
+          rawWidth: 0,
+          rawHeight: 0,
+          rawFps: 0,
+          rawFrameCount: 0,
+          rawDurationMs: 0,
+          rawSizeBytes: 0,
+          cameraWidth: 0,
+          cameraHeight: 0,
+          cameraFps: 0,
+          encodingMs: 0,
+          error: null,
           updatedAt: now,
         },
       };
@@ -699,6 +745,274 @@ export async function handleBoothApiRequest(req, res) {
       void dispatchPrintJob(record, printPath);
 
       sendJson(res, 202, { session: toPublicSessionState(record) });
+      return true;
+    }
+
+    // POST /api/booth/session/:id/raw-video — Authorized upload of high-res MediaRecorder video
+    // Starts async FFmpeg encoding for cekreklabs-live-raw.mp4 (H.264 yuv420p +faststart, no audio)
+    // while extracting crisp source-FPS per-slot frames for edited framed MP4 compositing.
+    const sessionRawVideoMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/raw-video$/.exec(pathname);
+    if (req.method === 'POST' && sessionRawVideoMatch) {
+      const sessionId = sanitizeSessionId(sessionRawVideoMatch[1]);
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid sessionId.' });
+        return true;
+      }
+
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found or expired.' });
+        return true;
+      }
+
+      const token = getHeaderSessionToken(req);
+      if (!verifySessionToken(record, token)) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+
+      const ffmpegStatus = await checkFfmpegAvailable();
+      if (!ffmpegStatus.available) {
+        sendJson(res, 200, {
+          ffmpegAvailable: false,
+          sourceFps: 0,
+          slotFrames: {},
+          session: toPublicSessionState(record),
+        });
+        return true;
+      }
+
+      const body = await readJsonBody(req, 120 * 1024 * 1024);
+      if (typeof body.videoBase64 !== 'string' || body.videoBase64.length < 128) {
+        sendJson(res, 400, { error: 'Valid videoBase64 payload is required.' });
+        return true;
+      }
+
+      const sessionDir = getSessionDir(sessionId);
+      const workDir = path.join(sessionDir, 'work');
+      fs.mkdirSync(workDir, { recursive: true });
+
+      const mimeStr = String(body.videoMimeType || 'video/webm').toLowerCase();
+      const rawExt = mimeStr.includes('mp4') ? 'mp4' : 'webm';
+      const rawSourcePath = path.join(workDir, `raw-source.${rawExt}`);
+      fs.writeFileSync(rawSourcePath, Buffer.from(stripDataUrlPrefix(body.videoBase64), 'base64'));
+
+      const sourceProbe = await probeMediaFile(rawSourcePath).catch(() => null);
+      const actualSourceFps = Math.max(
+        10,
+        Math.min(30, Math.round(sourceProbe?.effectiveFps || Number(body.cameraFps) || 30)),
+      );
+
+      const mirrored = Boolean(body.mirrored);
+      const rawMp4Path = path.join(sessionDir, LIVE_RAW_MP4_ATTACHMENT_FILENAME);
+
+      record.liveVideoJob = {
+        ...(record.liveVideoJob || {}),
+        status: 'encoding',
+        progress: 25,
+        framedFilename: LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+        rawFilename: LIVE_RAW_MP4_ATTACHMENT_FILENAME,
+        cameraWidth: sourceProbe?.width || Number(body.cameraWidth) || 0,
+        cameraHeight: sourceProbe?.height || Number(body.cameraHeight) || 0,
+        cameraFps: sourceProbe?.effectiveFps || Number(body.cameraFps) || actualSourceFps,
+        error: null,
+        updatedAt: Date.now(),
+      };
+      persistSession(record);
+
+      // Run RAW MP4 encoding asynchronously in background so slot extraction & UI stay snappy
+      const rawEncodePromise = (async () => {
+        const mp4Res = await encodeRawSessionMp4({
+          inputPath: rawSourcePath,
+          outputPath: rawMp4Path,
+          mirrored,
+        });
+        record.liveVideoJob = {
+          ...(record.liveVideoJob || {}),
+          rawSizeBytes: mp4Res.sizeBytes,
+          rawWidth: mp4Res.width,
+          rawHeight: mp4Res.height,
+          rawFps: mp4Res.effectiveFps,
+          rawFrameCount: mp4Res.frameCount,
+          rawDurationMs: mp4Res.durationMs,
+          encodingMs: (record.liveVideoJob?.encodingMs || 0) + mp4Res.encodingMs,
+          updatedAt: Date.now(),
+        };
+        persistSession(record);
+        return mp4Res;
+      })().catch((err) => {
+        console.error('[booth-service] Raw MP4 FFmpeg encoding error:', err?.message || err);
+        return null;
+      });
+
+      activeRawEncodes.set(sessionId, rawEncodePromise);
+      void rawEncodePromise.finally(() => {
+        if (activeRawEncodes.get(sessionId) === rawEncodePromise) {
+          activeRawEncodes.delete(sessionId);
+        }
+      });
+
+      // Extract crisp source-FPS per-slot frames (never duplicates frames!) for edited framed MP4 compositing
+      const slotFrames = {};
+      const windows = Array.isArray(body.slotWindows) ? body.slotWindows.slice(0, 16) : [];
+      for (const win of windows) {
+        const slotId = Number(win?.slotId);
+        if (!Number.isInteger(slotId) || slotId < 0 || slotId > 15) continue;
+        let sourceForSlot = rawSourcePath;
+        let slotSourceFps = actualSourceFps;
+        if (typeof win.retakeVideoBase64 === 'string' && win.retakeVideoBase64.length >= 128) {
+          const retakeMime = String(win.retakeMimeType || 'video/webm').toLowerCase();
+          const retakeExt = retakeMime.includes('mp4') ? 'mp4' : 'webm';
+          sourceForSlot = path.join(workDir, `retake-slot-${slotId}.${retakeExt}`);
+          fs.writeFileSync(
+            sourceForSlot,
+            Buffer.from(stripDataUrlPrefix(win.retakeVideoBase64), 'base64'),
+          );
+          slotSourceFps = 0; // probe retake clip's actual FPS
+        }
+        const slotOutDir = path.join(workDir, `slot-${slotId}`);
+        try {
+          const extracted = await extractSlotFramesWithFfmpeg({
+            videoPath: sourceForSlot,
+            outDir: slotOutDir,
+            startMs: Number(win.startTimeMs) || 0,
+            endMs: Number(win.endTimeMs) || 3000,
+            targetMaxFps: 30,
+            sourceFps: slotSourceFps,
+            maxFrames: 90,
+            maxLongSide: 960,
+          });
+          slotFrames[slotId] = extracted.files;
+        } catch {
+          slotFrames[slotId] = [];
+        }
+      }
+
+      sendJson(res, 200, {
+        ffmpegAvailable: true,
+        sourceFps: actualSourceFps,
+        slotFrames,
+        session: toPublicSessionState(record),
+      });
+      return true;
+    }
+
+    // GET /api/booth/session/:id/slot-frame/:slot/:file — Serve extracted slot frame JPEG (token-authenticated)
+    const slotFrameMatch =
+      /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/slot-frame\/(\d{1,2})\/(frame-\d{3}\.jpg)$/.exec(
+        pathname,
+      );
+    if (req.method === 'GET' && slotFrameMatch) {
+      const sessionId = sanitizeSessionId(slotFrameMatch[1]);
+      const slotId = Number(slotFrameMatch[2]);
+      const filename = slotFrameMatch[3];
+      if (!sessionId || !Number.isInteger(slotId) || slotId < 0 || slotId > 15) {
+        sendJson(res, 400, { error: 'Invalid slot frame request.' });
+        return true;
+      }
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found.' });
+        return true;
+      }
+      const token = getHeaderSessionToken(req);
+      if (!verifySessionToken(record, token)) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+      const filePath = path.join(getSessionDir(sessionId), 'work', `slot-${slotId}`, filename);
+      if (!fs.existsSync(filePath)) {
+        sendJson(res, 404, { error: 'Slot frame not found.' });
+        return true;
+      }
+      const buf = fs.readFileSync(filePath);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(buf);
+      return true;
+    }
+
+    // POST /api/booth/session/:id/framed-frames — Encode composited HD strip frames into cekreklabs-live-framed.mp4
+    const framedFramesMatch =
+      /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/framed-frames$/.exec(pathname);
+    if (req.method === 'POST' && framedFramesMatch) {
+      const sessionId = sanitizeSessionId(framedFramesMatch[1]);
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid sessionId.' });
+        return true;
+      }
+      const record = loadSession(sessionId);
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found or expired.' });
+        return true;
+      }
+      const token = getHeaderSessionToken(req);
+      if (!verifySessionToken(record, token)) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+
+      const body = await readJsonBody(req, 60 * 1024 * 1024);
+      const frames = Array.isArray(body.framesBase64) ? body.framesBase64 : [];
+      if (frames.length < 2 || frames.length > 180) {
+        sendJson(res, 400, { error: 'Between 2 and 180 composited frames are required.' });
+        return true;
+      }
+
+      const sessionDir = getSessionDir(sessionId);
+      const workDir = path.join(sessionDir, 'work');
+      const framedDir = path.join(workDir, 'framed');
+      fs.rmSync(framedDir, { recursive: true, force: true });
+      fs.mkdirSync(framedDir, { recursive: true });
+
+      for (let i = 0; i < frames.length; i++) {
+        const b64 = frames[i];
+        if (typeof b64 !== 'string' || b64.length < 32) continue;
+        const idxStr = String(i + 1).padStart(3, '0');
+        fs.writeFileSync(
+          path.join(framedDir, `frame-${idxStr}.jpg`),
+          Buffer.from(stripDataUrlPrefix(b64), 'base64'),
+        );
+      }
+
+      const fps = Math.min(30, Math.max(10, Math.round(Number(body.fps) || 30)));
+      const framedMp4Path = path.join(sessionDir, LIVE_FRAMED_MP4_ATTACHMENT_FILENAME);
+
+      const framedRes = await encodeFramedSequenceToMp4({
+        framesDir: framedDir,
+        outputPath: framedMp4Path,
+        fps,
+      });
+
+      // Ensure background cekreklabs-live-raw.mp4 encoding has also completed before cleaning up workDir
+      const pendingRaw = activeRawEncodes.get(sessionId);
+      if (pendingRaw) {
+        await pendingRaw.catch(() => null);
+      }
+
+      // Clean up temporary work frames & raw source video immediately
+      fs.rmSync(workDir, { recursive: true, force: true });
+
+      record.liveVideoJob = {
+        ...(record.liveVideoJob || {}),
+        status: 'ready',
+        progress: 100,
+        framedFilename: LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
+        rawFilename: LIVE_RAW_MP4_ATTACHMENT_FILENAME,
+        framedWidth: framedRes.width,
+        framedHeight: framedRes.height,
+        framedFps: framedRes.effectiveFps || fps,
+        framedFrameCount: framedRes.frameCount,
+        framedDurationMs: framedRes.durationMs,
+        framedSizeBytes: framedRes.sizeBytes,
+        encodingMs: (record.liveVideoJob?.encodingMs || 0) + framedRes.encodingMs,
+        error: null,
+        updatedAt: Date.now(),
+      };
+      persistSession(record);
+
+      sendJson(res, 200, { session: toPublicSessionState(record) });
       return true;
     }
 
@@ -806,10 +1120,46 @@ export async function handleBoothApiRequest(req, res) {
           }
         }
 
+        // Wait briefly if background FFmpeg cekreklabs-live-raw.mp4 encoding is still finishing
+        const pendingRaw = activeRawEncodes.get(sessionId);
+        if (pendingRaw) {
+          await Promise.race([
+            pendingRaw.catch(() => null),
+            new Promise((r) => setTimeout(r, 45_000)),
+          ]);
+        }
+
+        // Load session-isolated HD MP4 Live Photo videos (`cekreklabs-live-framed.mp4` & `cekreklabs-live-raw.mp4`)
+        let framedMp4 = null;
+        const framedMp4Path = path.join(sessionDir, LIVE_FRAMED_MP4_ATTACHMENT_FILENAME);
+        if (fs.existsSync(framedMp4Path)) {
+          try {
+            const mp4Buffer = fs.readFileSync(framedMp4Path);
+            validateMp4AttachmentBuffer(mp4Buffer);
+            framedMp4 = { buffer: mp4Buffer };
+          } catch {
+            framedMp4 = null;
+          }
+        }
+
+        let rawMp4 = null;
+        const rawMp4Path = path.join(sessionDir, LIVE_RAW_MP4_ATTACHMENT_FILENAME);
+        if (fs.existsSync(rawMp4Path)) {
+          try {
+            const mp4Buffer = fs.readFileSync(rawMp4Path);
+            validateMp4AttachmentBuffer(mp4Buffer);
+            rawMp4 = { buffer: mp4Buffer };
+          } catch {
+            rawMp4 = null;
+          }
+        }
+
         const receipt = await sendSessionDigitalPhoto({
           to: validEmail,
           pngBuffer,
           framedPreview,
+          framedMp4,
+          rawMp4,
           originals,
           frameName: record.frameName,
           sessionId,

@@ -1,7 +1,9 @@
 {
-  "name": "blockphoto",
+  "name": "cekreklabs",
   "private": true,
   "version": "0.1.0",
+  "description": "CekrekLabs — Abadikan Momenmu! Photobox interaktif bertema balok LEGO dengan Live Photo HD MP4, Snap With Your Idol, 74 filter, cetak otomatis Epson L3110, dan kirim email Google SMTP.",
+  "author": "Chalisa Riani Putri",
   "type": "module",
   "scripts": {
     "dev": "vite",

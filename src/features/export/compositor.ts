@@ -207,6 +207,31 @@ export interface ComposeOptions {
    * padding and centers the strip neatly on a transparent canvas.
    */
   centerAndTrim?: boolean;
+  /**
+   * Optional exact output dimensions (e.g. 360x1080 for Animated GIF export).
+   */
+  targetWidth?: number;
+  targetHeight?: number;
+  /**
+   * Optional solid background matte drawn underneath the strip (e.g. '#FFFFFF' for opaque GIFs).
+   */
+  backgroundFill?: string | null;
+}
+
+export interface SlotFrameOverride {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  mirrored?: boolean;
+}
+
+export interface PreparedFrameComposer {
+  width: number;
+  height: number;
+  renderFrame: (
+    targetCanvas: HTMLCanvasElement,
+    slotOverrides?: Record<number, SlotFrameOverride | null>,
+  ) => void;
 }
 
 function findOpaqueBounds(
@@ -245,17 +270,13 @@ function findOpaqueBounds(
 }
 
 /**
- * 9-Step Unified Compositing Pipeline:
- * 1) Render raw user photo with cover-crop & mirror
- * 2) Composite transparent idol PNG onto the SAME slot buffer (X, Y, zoom, flip)
- * 3) Apply unified filter engine to the combined user + idol composite
- * 4) Clip cleanly to slot boundary (with rotation/borderRadius)
- * 5) Render unmodified original frame artwork as top layer (unfiltered)
- * 6) Render optional stickers & text, then optional trim & export
+ * Prepares a reusable shared compositing pipeline (preloading frame artwork, idol PNGs,
+ * stickers, and static top overlay ONCE) so still HD export, Live Photo preview playback,
+ * and 36-frame Animated GIF compositing share the exact same pixel rendering rules.
  */
-export async function composeFrameToCanvas(
+export async function prepareFrameComposer(
   options: ComposeOptions,
-): Promise<HTMLCanvasElement> {
+): Promise<PreparedFrameComposer> {
   const {
     frame,
     photos,
@@ -272,26 +293,28 @@ export async function composeFrameToCanvas(
     texts = [],
     idolOverlays = {},
     previewMaxDimension,
-    centerAndTrim = false,
+    targetWidth,
+    targetHeight,
+    backgroundFill = null,
   } = options;
 
-  const scaleFactor =
-    previewMaxDimension && previewMaxDimension > 0
-      ? Math.min(1, previewMaxDimension / Math.max(frame.width, frame.height))
-      : 1;
-
-  const outW = Math.max(1, Math.round(frame.width * scaleFactor));
-  const outH = Math.max(1, Math.round(frame.height * scaleFactor));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('2D Canvas context unavailable for compositing.');
+  let outW: number;
+  let outH: number;
+  if (targetWidth && targetHeight && targetWidth > 0 && targetHeight > 0) {
+    outW = Math.max(1, Math.round(targetWidth));
+    outH = Math.max(1, Math.round(targetHeight));
+  } else {
+    const scaleFactor =
+      previewMaxDimension && previewMaxDimension > 0
+        ? Math.min(1, previewMaxDimension / Math.max(frame.width, frame.height))
+        : 1;
+    outW = Math.max(1, Math.round(frame.width * scaleFactor));
+    outH = Math.max(1, Math.round(frame.height * scaleFactor));
   }
 
-  ctx.clearRect(0, 0, outW, outH);
+  const scaleX = outW / Math.max(1, frame.width);
+  const scaleY = outH / Math.max(1, frame.height);
+  const avgScale = (scaleX + scaleY) / 2;
 
   const [frameImg, slotImgs, idolImgs, stickerImgs] = await Promise.all([
     loadImage(frame.src),
@@ -311,7 +334,9 @@ export async function composeFrameToCanvas(
     renderStickers
       ? Promise.all(
           stickers.map((s) =>
-            s.kind === 'image' && s.src ? loadImage(s.src).catch(() => null) : Promise.resolve(null),
+            s.kind === 'image' && s.src
+              ? loadImage(s.src).catch(() => null)
+              : Promise.resolve(null),
           ),
         )
       : Promise.resolve([]),
@@ -319,154 +344,253 @@ export async function composeFrameToCanvas(
 
   const isOverlayMode = frame.slotRenderMode === 'overlay';
 
-  if (isOverlayMode) {
-    ctx.save();
-    ctx.drawImage(frameImg, 0, 0, outW, outH);
-    ctx.restore();
+  // Pre-render static top decorations (unfiltered frame artwork in underlay mode + stickers + texts)
+  // so multi-frame Live Photo playback & GIF compositing never re-draw static layers per frame.
+  let staticTopCanvas: HTMLCanvasElement | null = null;
+  const hasTopLayers = !isOverlayMode || (renderStickers && stickers.length > 0) || texts.length > 0;
+  if (hasTopLayers) {
+    staticTopCanvas = document.createElement('canvas');
+    staticTopCanvas.width = outW;
+    staticTopCanvas.height = outH;
+    const topCtx = staticTopCanvas.getContext('2d');
+    if (topCtx) {
+      if (!isOverlayMode) {
+        topCtx.drawImage(frameImg, 0, 0, outW, outH);
+      }
+      if (renderStickers) {
+        stickers.forEach((sticker, idx) => {
+          drawStickerOnCanvas(topCtx, sticker, outW, outH, stickerImgs[idx]);
+        });
+      }
+      texts.forEach((item) => {
+        if (!item.text.trim()) return;
+        topCtx.save();
+        const pxSize = Math.round(outW * item.fontSize);
+        topCtx.font = `700 ${pxSize}px "Fredoka", "Plus Jakarta Sans", sans-serif`;
+        topCtx.textAlign = 'center';
+        topCtx.textBaseline = 'middle';
+        const x = item.x * outW;
+        const y = item.y * outH;
+        topCtx.lineWidth = Math.max(3, pxSize * 0.14);
+        topCtx.strokeStyle = item.color === '#222222' ? '#FFF9E8' : '#222222';
+        topCtx.strokeText(item.text, x, y);
+        topCtx.fillStyle = item.color;
+        topCtx.fillText(item.text, x, y);
+        topCtx.restore();
+      });
+    } else {
+      staticTopCanvas = null;
+    }
   }
 
   const slotBuffer = document.createElement('canvas');
   const slotCtx = slotBuffer.getContext('2d');
 
-  frame.slots.forEach((slot, idx) => {
-    const photo = photos[idx];
-    const img = slotImgs[idx];
-    const idolOv = idolOverlays[idx];
-    const idolImg = idolImgs[idx];
-
-    if (!photo && !idolImg) return;
-
-    const sx = slot.x * scaleFactor;
-    const sy = slot.y * scaleFactor;
-    const sw = Math.max(1, Math.round(slot.width * scaleFactor));
-    const sh = Math.max(1, Math.round(slot.height * scaleFactor));
-
-    if (slotCtx) {
-      slotBuffer.width = sw;
-      slotBuffer.height = sh;
-      slotCtx.clearRect(0, 0, sw, sh);
-
-      // Step 1-2: Draw cover-cropped & mirrored user photo into slot buffer
-      if (photo && img) {
-        const crop = crops[idx] ?? DEFAULT_CROP;
-        const rect = computeCoverCropRect(
-          0,
-          0,
-          sw,
-          sh,
-          img.naturalWidth || photo.width,
-          img.naturalHeight || photo.height,
-          crop,
-        );
-        slotCtx.save();
-        if (photo.mirrored) {
-          slotCtx.translate(sw / 2, 0);
-          slotCtx.scale(-1, 1);
-          slotCtx.translate(-sw / 2, 0);
-        }
-        slotCtx.drawImage(img, rect.dx, rect.dy, rect.dw, rect.dh);
-        slotCtx.restore();
-      }
-
-      // Step 3: Draw transparent Idol PNG onto the SAME composite buffer
-      if (isIdolOverlayActive(idolOv) && idolImg && idolImg.naturalHeight > 0) {
-        const idolAspect = idolImg.naturalWidth / idolImg.naturalHeight;
-        const drawH = sh * IDOL_BASE_HEIGHT_RATIO * idolOv.scale;
-        const drawW = drawH * idolAspect;
-        const cx = idolOv.x * sw;
-        const cy = idolOv.y * sh;
-        const opacity =
-          typeof idolOv.opacity === 'number' && Number.isFinite(idolOv.opacity)
-            ? Math.min(1, Math.max(0.1, idolOv.opacity))
-            : 1;
-        const rotationDeg =
-          typeof idolOv.rotation === 'number' && Number.isFinite(idolOv.rotation)
-            ? idolOv.rotation
-            : 0;
-
-        slotCtx.save();
-        slotCtx.globalAlpha = opacity;
-        slotCtx.translate(cx, cy);
-        if (rotationDeg !== 0) {
-          slotCtx.rotate((rotationDeg * Math.PI) / 180);
-        }
-        if (idolOv.flipped) {
-          slotCtx.scale(-1, 1);
-        }
-        slotCtx.drawImage(idolImg, -drawW / 2, -drawH / 2, drawW, drawH);
-        slotCtx.restore();
-      }
-
-      // Step 4-5: Apply Adjustments + Filter to the combined user + idol composite (never to frame/stickers)
-      if (!bypassEffects) {
-        const effectiveAdj = slotAdjustments[idx] ?? adjustments;
-        if (effectiveAdj) {
-          applyAdjustmentsToCanvas(slotBuffer, effectiveAdj, filterSeed + idx * 9973);
-        }
-
-        const effectiveFilter: SlotFilterConfig = slotFilters[idx] ?? {
-          filterId: filter,
-          intensity: filterIntensity,
-          seed: filterSeed + idx * 9973,
-        };
-        applyFilterToCanvas(slotBuffer, effectiveFilter);
-      }
+  const renderFrame = (
+    targetCanvas: HTMLCanvasElement,
+    slotOverrides?: Record<number, SlotFrameOverride | null>,
+  ): void => {
+    if (targetCanvas.width !== outW) targetCanvas.width = outW;
+    if (targetCanvas.height !== outH) targetCanvas.height = outH;
+    const ctx = targetCanvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('2D Canvas context unavailable for compositing.');
     }
 
-    // Step 6-7: Clip into frame slot bounds
-    ctx.save();
-    if (slot.rotation) {
-      const rcx = sx + sw / 2;
-      const rcy = sy + sh / 2;
-      ctx.translate(rcx, rcy);
-      ctx.rotate((slot.rotation * Math.PI) / 180);
-      ctx.translate(-rcx, -rcy);
-    }
-
-    ctx.beginPath();
-    if (slot.borderRadius && slot.borderRadius > 0) {
-      ctx.roundRect(sx, sy, sw, sh, slot.borderRadius * scaleFactor);
+    if (backgroundFill) {
+      ctx.fillStyle = backgroundFill;
+      ctx.fillRect(0, 0, outW, outH);
     } else {
-      ctx.rect(sx, sy, sw, sh);
+      ctx.clearRect(0, 0, outW, outH);
     }
-    ctx.clip();
-    ctx.drawImage(slotBuffer, sx, sy, sw, sh);
-    ctx.restore();
-  });
 
-  // Step 8: Render original unmodified frame artwork on top (unfiltered!)
-  if (!isOverlayMode) {
-    ctx.save();
-    ctx.drawImage(frameImg, 0, 0, outW, outH);
-    ctx.restore();
-  }
+    if (isOverlayMode) {
+      ctx.save();
+      ctx.drawImage(frameImg, 0, 0, outW, outH);
+      ctx.restore();
+    }
 
-  if (renderStickers) {
-    stickers.forEach((sticker, idx) => {
-      drawStickerOnCanvas(ctx, sticker, outW, outH, stickerImgs[idx]);
+    frame.slots.forEach((slot, idx) => {
+      const photo = photos[idx];
+      const override = slotOverrides?.[idx] ?? null;
+      const img = slotImgs[idx];
+      const idolOv = idolOverlays[idx];
+      const idolImg = idolImgs[idx];
+
+      const hasPhotoSource = Boolean(override || (photo && img));
+      if (!hasPhotoSource && !idolImg) return;
+
+      const sx = slot.x * scaleX;
+      const sy = slot.y * scaleY;
+      const sw = Math.max(1, Math.round(slot.width * scaleX));
+      const sh = Math.max(1, Math.round(slot.height * scaleY));
+
+      if (slotCtx) {
+        if (slotBuffer.width !== sw) slotBuffer.width = sw;
+        if (slotBuffer.height !== sh) slotBuffer.height = sh;
+        slotCtx.clearRect(0, 0, sw, sh);
+
+        // Step 1-2: Draw cover-cropped & mirrored user photo (still OR Live Photo frame) into slot buffer
+        if (override) {
+          const crop = crops[idx] ?? DEFAULT_CROP;
+          const rect = computeCoverCropRect(0, 0, sw, sh, override.width, override.height, crop);
+          const isMirrored = override.mirrored ?? photo?.mirrored ?? false;
+          slotCtx.save();
+          if (isMirrored) {
+            slotCtx.translate(sw / 2, 0);
+            slotCtx.scale(-1, 1);
+            slotCtx.translate(-sw / 2, 0);
+          }
+          slotCtx.drawImage(override.source, rect.dx, rect.dy, rect.dw, rect.dh);
+          slotCtx.restore();
+        } else if (photo && img) {
+          const crop = crops[idx] ?? DEFAULT_CROP;
+          const rect = computeCoverCropRect(
+            0,
+            0,
+            sw,
+            sh,
+            img.naturalWidth || photo.width,
+            img.naturalHeight || photo.height,
+            crop,
+          );
+          slotCtx.save();
+          if (photo.mirrored) {
+            slotCtx.translate(sw / 2, 0);
+            slotCtx.scale(-1, 1);
+            slotCtx.translate(-sw / 2, 0);
+          }
+          slotCtx.drawImage(img, rect.dx, rect.dy, rect.dw, rect.dh);
+          slotCtx.restore();
+        }
+
+        // Step 3: Draw transparent Idol PNG onto the SAME composite buffer
+        if (isIdolOverlayActive(idolOv) && idolImg && idolImg.naturalHeight > 0) {
+          const idolAspect = idolImg.naturalWidth / idolImg.naturalHeight;
+          const drawH = sh * IDOL_BASE_HEIGHT_RATIO * idolOv.scale;
+          const drawW = drawH * idolAspect;
+          const cx = idolOv.x * sw;
+          const cy = idolOv.y * sh;
+          const opacity =
+            typeof idolOv.opacity === 'number' && Number.isFinite(idolOv.opacity)
+              ? Math.min(1, Math.max(0.1, idolOv.opacity))
+              : 1;
+          const rotationDeg =
+            typeof idolOv.rotation === 'number' && Number.isFinite(idolOv.rotation)
+              ? idolOv.rotation
+              : 0;
+
+          slotCtx.save();
+          slotCtx.globalAlpha = opacity;
+          slotCtx.translate(cx, cy);
+          if (rotationDeg !== 0) {
+            slotCtx.rotate((rotationDeg * Math.PI) / 180);
+          }
+          if (idolOv.flipped) {
+            slotCtx.scale(-1, 1);
+          }
+          slotCtx.drawImage(idolImg, -drawW / 2, -drawH / 2, drawW, drawH);
+          slotCtx.restore();
+        }
+
+        // Step 4-5: Apply Adjustments + Filter to combined user + idol composite (never to frame/stickers)
+        if (!bypassEffects) {
+          const effectiveAdj = slotAdjustments[idx] ?? adjustments;
+          if (effectiveAdj) {
+            applyAdjustmentsToCanvas(slotBuffer, effectiveAdj, filterSeed + idx * 9973);
+          }
+
+          const effectiveFilter: SlotFilterConfig = slotFilters[idx] ?? {
+            filterId: filter,
+            intensity: filterIntensity,
+            seed: filterSeed + idx * 9973,
+          };
+          applyFilterToCanvas(slotBuffer, effectiveFilter);
+        }
+      }
+
+      // Step 6-7: Clip into frame slot bounds
+      ctx.save();
+      if (slot.rotation) {
+        const rcx = sx + sw / 2;
+        const rcy = sy + sh / 2;
+        ctx.translate(rcx, rcy);
+        ctx.rotate((slot.rotation * Math.PI) / 180);
+        ctx.translate(-rcx, -rcy);
+      }
+
+      ctx.beginPath();
+      if (slot.borderRadius && slot.borderRadius > 0) {
+        ctx.roundRect(sx, sy, sw, sh, slot.borderRadius * avgScale);
+      } else {
+        ctx.rect(sx, sy, sw, sh);
+      }
+      ctx.clip();
+      ctx.drawImage(slotBuffer, sx, sy, sw, sh);
+      ctx.restore();
     });
-  }
 
-  texts.forEach((item) => {
-    if (!item.text.trim()) return;
-    ctx.save();
-    const pxSize = Math.round(outW * item.fontSize);
-    ctx.font = `700 ${pxSize}px "Fredoka", "Plus Jakarta Sans", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const x = item.x * outW;
-    const y = item.y * outH;
-    ctx.lineWidth = Math.max(3, pxSize * 0.14);
-    ctx.strokeStyle = item.color === '#222222' ? '#FFF9E8' : '#222222';
-    ctx.strokeText(item.text, x, y);
-    ctx.fillStyle = item.color;
-    ctx.fillText(item.text, x, y);
-    ctx.restore();
-  });
+    // Step 8: Render static unfiltered frame artwork, stickers & text on top
+    if (staticTopCanvas) {
+      ctx.drawImage(staticTopCanvas, 0, 0, outW, outH);
+    } else {
+      if (!isOverlayMode) {
+        ctx.save();
+        ctx.drawImage(frameImg, 0, 0, outW, outH);
+        ctx.restore();
+      }
+      if (renderStickers) {
+        stickers.forEach((sticker, idx) => {
+          drawStickerOnCanvas(ctx, sticker, outW, outH, stickerImgs[idx]);
+        });
+      }
+      texts.forEach((item) => {
+        if (!item.text.trim()) return;
+        ctx.save();
+        const pxSize = Math.round(outW * item.fontSize);
+        ctx.font = `700 ${pxSize}px "Fredoka", "Plus Jakarta Sans", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const x = item.x * outW;
+        const y = item.y * outH;
+        ctx.lineWidth = Math.max(3, pxSize * 0.14);
+        ctx.strokeStyle = item.color === '#222222' ? '#FFF9E8' : '#222222';
+        ctx.strokeText(item.text, x, y);
+        ctx.fillStyle = item.color;
+        ctx.fillText(item.text, x, y);
+        ctx.restore();
+      });
+    }
+  };
 
-  if (centerAndTrim) {
+  return {
+    width: outW,
+    height: outH,
+    renderFrame,
+  };
+}
+
+/**
+ * 9-Step Unified Compositing Pipeline:
+ * 1) Render raw user photo with cover-crop & mirror
+ * 2) Composite transparent idol PNG onto the SAME slot buffer (X, Y, zoom, flip)
+ * 3) Apply unified filter engine to the combined user + idol composite
+ * 4) Clip cleanly to slot boundary (with rotation/borderRadius)
+ * 5) Render unmodified original frame artwork as top layer (unfiltered)
+ * 6) Render optional stickers & text, then optional trim & export
+ */
+export async function composeFrameToCanvas(
+  options: ComposeOptions,
+): Promise<HTMLCanvasElement> {
+  const composer = await prepareFrameComposer(options);
+  const canvas = document.createElement('canvas');
+  canvas.width = composer.width;
+  canvas.height = composer.height;
+  composer.renderFrame(canvas);
+
+  if (options.centerAndTrim) {
     const bounds = findOpaqueBounds(canvas);
-    if (bounds && (bounds.width < outW - 20 || bounds.height < outH - 20)) {
+    if (bounds && (bounds.width < composer.width - 20 || bounds.height < composer.height - 20)) {
       const margin = 24;
       const outCanvas = document.createElement('canvas');
       outCanvas.width = bounds.width + margin * 2;

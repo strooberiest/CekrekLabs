@@ -17,7 +17,7 @@ export function boothServicePlugin() {
   };
 
   return {
-    name: 'blockphoto-booth-service',
+    name: 'cekreklabs-booth-service',
     configureServer(server) {
       server.middlewares.use(middleware);
     },

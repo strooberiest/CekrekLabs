@@ -1,29 +1,51 @@
-# blockphoto — Top-view brick board (v3)
+# CekrekLabs — Abadikan Momenmu!
 
-Blueprint implementasi photobox interaktif dengan visual seperti bermain balok di atas meja. **Referensi utama: `assets/references/top-view-layout.png`.** Kamera pandang atas tetap, brick bertumpuk di atas baseplate biru, frame asli pemilik proyek tetap utuh.
+Aplikasi photobox interaktif bertema balok LEGO pandang atas 90° (*overhead brick tabletop*) dengan perekaman **Live Photo HD MP4**, fitur **Snap With Your Idol**, **74 filter & editor foto non-destruktif**, **cetak otomatis Epson L3110**, dan pengiriman digital melalui **Google SMTP**.
 
-## Mulai dengan Antigravity
-1. Buka folder `blockphoto` di Antigravity. Jika sudah ada repo, salin dokumen v3 ini ke repo tersebut (jangan hapus source code atau frame asli).
-2. Masukkan ekspor PNG Canva ke `assets/raw-frames/`. Jika sudah transparan, simpan aslinya juga di sana. Jangan gunakan screenshot sebagai file produksi.
-3. Copy isi `ANTIGRAVITY_BRIEF.md` ke agent. Minta agent membaca `AGENTS.md`, `PROMPT.md`, dan `docs/`.
-4. Review homepage di browser sebelum agent mengerjakan kamera dan halaman lainnya.
+## Identitas Resmi
+- **Nama Brand**: CekrekLabs (`CEKREKLABS`)
+- **Tagline**: Abadikan Momenmu!
+- **Pemegang Hak Cipta**: Chalisa Riani Putri
+- **Email Resmi**: `cekreklabs@gmail.com`
 
-## Sumber kebenaran
-- AGENTS.md: aturan agent; agent.md salinan identik untuk kompatibilitas.
-- PROMPT.md: spesifikasi dan instruksi implementasi lengkap.
-- docs/DESIGN_SYSTEM.md: aturan visual dan komponen.
-- docs/DESIGN_3D.md: strategi rendering top-down (menggantikan arah full-3D bebas pada v1).
-- docs/FLOW.md dan WIREFRAMES.md: flow, layout desktop/mobile.
-- docs/FRAMES.md: proses slot Canva dan manifest.
-- docs/IDOLS.md: panduan menambah aset PNG idol & perintah `npm run idols:sync` untuk fitur **Snap With Your Idol**.
-- docs/ARCHITECTURE.md: stack, state, dan rendering.
-- docs/ROADMAP.md dan TESTING.md: tahapan dan acceptance criteria.
-- TASKS.md dan PROGRESS.md: template tracking awal.
+## Fitur Utama
+- **Alur Photobox Terpadu**: `Beranda (/) → Pilih Bingkai (/frames) → Kamera (/booth) → Photo Editor (/review) → Kirim Foto (/send-photo) → Terima Kasih (/thank-you)`.
+- **Kamera & Live Photo HD MP4**:
+  - Timer 5 detik dengan countdown LEGO kuning `5 → 4 → 3 → 2 → 1` di tengah kamera.
+  - Perekaman kontinu seluruh sesi via `MediaRecorder` (`1280×720` / `1920×1080` @ hingga `30 FPS`, tanpa audio) lalu dikonversi secara asinkron dengan FFmpeg lokal menjadi:
+    - `cekreklabs-live-raw.mp4` (rekaman utuh satu sesi, H.264 `yuv420p`, `+faststart`)
+    - `cekreklabs-live-framed.mp4` (hasil bergerak dengan bingkai, idol, filter, adjustment, dan stiker)
+- **Snap With Your Idol**: Pengaturan pose, ukuran, posisi, rotasi, dan opasitas idol secara independen per slot.
+- **Photo Editor (4 Tab)**: Adjust, 74 Filter deterministik, Ganti Bingkai, dan 1.600+ Stiker lokal + tombol Play/Pause pratinjau Live Photo.
+- **Cetak Otomatis & Pengiriman Email HD**:
+  - Cetak diam-diam ke **Epson L3110** (kertas 4R dua strip) dengan pelacakan status spooler & retry PIN petugas.
+  - Pengiriman email via Google SMTP (`CekrekLabs <cekreklabs@gmail.com>`) melampirkan `cekreklabs-framed.png`, `cekreklabs-raw-01.jpg`..`NN`, `cekreklabs-live-framed.mp4`, dan `cekreklabs-live-raw.mp4`.
 
-Tidak ada source aplikasi yang sudah berjalan di paket ini. Koleksi frame Canva asli belum diberikan; tidak ada frame palsu yang disertakan sebagai aset final. Tiga gambar referensi desain disertakan. Jangan menggunakan top-view-layout.png sebagai satu gambar background yang menggantikan UI interaktif.
+## Menjalankan Secara Lokal
+```bash
+npm install
+cp .env.example .env   # Isi SMTP_PASS Google App Password & BOOTH_OPERATOR_PIN
+npm run dev            # Menjalankan frontend Vite + layanan lokal cetak & email
+```
 
-## Keputusan v3
-Visual top-down mengikuti gambar terakhir, bukan scene kamera isometrik / orbit. Teknik boleh menggunakan layered PNG/SVG atau geometri nyata dengan orthographic camera terkunci; yang dinilai adalah bentuk fisik brick dan kesesuaian visual, bukan jumlah mesh. Default background biru, kuning sebagai alternatif. Tidak ada akun atau backend pada MVP. Foto diproses lokal. Nama proyek tetap `blockphoto`.
+## Perintah Penting
+- `npm run dev` — Jalankan aplikasi photobox & backend lokal
+- `npm run build` — Typecheck & build produksi
+- `npm run typecheck` — Verifikasi TypeScript strict
+- `npm run lint` — Pemeriksaan ESLint
+- `npm test` — Jalankan seluruh unit & integration test (Vitest)
+- `npm run email:test` — Uji pengiriman Google SMTP
+- `npm run idols:sync` — Sinkronisasi manifest aset Idol
+- `npm run stickers:import` — Impor & indeks pustaka stiker lokal
 
-## Refinement v3
-Sharp-corner brick silhouette (0px radius), round raised studs, textured satin plastic, clear contact shadows and physical stacking, fixed overhead view. Reference owner edit takes priority over generic AI aesthetics. Sample board is the first visual gate.
+## Dokumentasi Proyek
+- `docs/DESIGN_SYSTEM.md` & `docs/DESIGN_3D.md` — Sistem visual balok pandang atas 90°
+- `docs/FLOW.md` & `docs/WIREFRAMES.md` — Alur pengguna & struktur layar
+- `docs/FRAMES.md`, `docs/FILTERS.md`, & `docs/IDOLS.md` — Panduan bingkai, 74 filter, dan aset Idol
+- `docs/ARCHITECTURE.md` & `docs/TESTING.md` — Arsitektur & verifikasi
+- `PROGRESS.md` — Catatan perkembangan dan hasil verifikasi
+
+## Copyright & Lisensi
+© 2026 Chalisa Riani Putri — CekrekLabs. All rights reserved.
+
+Hak cipta di atas berlaku untuk seluruh karya original, desain, kode sumber, komposisi visual, dan identitas CekrekLabs milik Chalisa Riani Putri. Seluruh library open-source (React, Vite, Three.js, Zustand, Nodemailer, Lucide, Tailwind CSS, FFmpeg, dll.), font (Plus Jakarta Sans, Fredoka), serta aset pihak ketiga tetap tunduk pada lisensi dan hak cipta masing-masing pemiliknya.

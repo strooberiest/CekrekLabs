@@ -44,7 +44,7 @@ function mapColorKeyToTone(color: BrickColorKey): BrickTone {
 /**
  * Unified BrickButton3D backed by the reusable 3-color-stud BrickButton component.
  * Guarantees chunky, tactile proportions, zero outlines, and consistent hover/press
- * physics across every page of blockphoto.
+ * physics across every page of CekrekLabs.
  */
 export const BrickButton3D: React.FC<BrickButton3DProps> = ({
   color = 'red',

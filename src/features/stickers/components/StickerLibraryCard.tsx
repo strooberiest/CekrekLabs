@@ -16,7 +16,7 @@ import {
 import { LegoBrickCard } from '../../../components/LegoBrickCard';
 import { BrickButton, BrickCategoryButton } from '../../../components/brick-system';
 import {
-  BLOCKPHOTO_STICKER_MIME,
+  CEKREKLABS_STICKER_MIME,
   loadStickerFromBlob,
   type LoadedStickerAsset,
 } from '../stickerLoader';
@@ -433,7 +433,7 @@ export const StickerLibraryCard: React.FC<StickerLibraryCardProps> = ({
                       onDragStart={(e) => {
                         e.dataTransfer.effectAllowed = 'copy';
                         e.dataTransfer.setData(
-                          BLOCKPHOTO_STICKER_MIME,
+                          CEKREKLABS_STICKER_MIME,
                           JSON.stringify({
                             id: item.id,
                             src: item.src,
