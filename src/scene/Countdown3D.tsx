@@ -2,33 +2,37 @@ import React from 'react';
 import { useSessionStore } from '../state/session';
 
 interface Countdown3DProps {
-  value: number | null;
+  /** Optional explicit override; when omitted, subscribes directly to session store so countdown ticks never re-render BoothPage. */
+  value?: number | null;
 }
 
 /**
  * Clean single-layer center camera countdown overlay (5 -> 4 -> 3 -> 2 -> 1):
  * - Centered strictly inside the camera viewport (`inset-0 flex items-center justify-center`).
- * - Renders strictly ONE digit at a time (`key={value}`) so prior numbers unmount cleanly.
+ * - Renders strictly ONE digit at a time (`key={displayValue}`) so prior numbers unmount cleanly.
+ * - Subscribes directly to `useSessionStore` so 1 Hz countdown ticks do NOT re-render BoothPage during recording.
  * - Uses Plus Jakarta Sans true weight 800 (zero faux-bold), LEGO yellow (#FFCC13),
  *   thin crisp outline & soft shadow (no -webkit-text-stroke, no 3D duplicate layers).
- * - Never enters still captures or Live Photo GIFs (which read directly from <video>).
+ * - Never enters still captures or Live Photo MP4s (which record directly from MediaStream).
  */
-export const Countdown3D: React.FC<Countdown3DProps> = ({ value }) => {
+export const Countdown3D: React.FC<Countdown3DProps> = React.memo(({ value }) => {
+  const storeValue = useSessionStore((s) => s.countdownValue);
   const reducedMotion = useSessionStore((s) => s.reducedMotion);
+  const displayValue = value !== undefined ? value : storeValue;
 
-  if (value === null || value <= 0) return null;
+  if (displayValue === null || displayValue <= 0) return null;
 
   return (
     <div
       role="status"
       aria-live="assertive"
-      aria-label={`Mengambil foto dalam ${value} detik`}
+      aria-label={`Mengambil foto dalam ${displayValue} detik`}
       className="pointer-events-none absolute inset-0 z-30 flex select-none items-center justify-center"
     >
       <span
-        key={value}
+        key={displayValue}
         data-testid="camera-countdown-number"
-        data-countdown-value={value}
+        data-countdown-value={displayValue}
         style={{
           color: '#FFCC13',
           textShadow:
@@ -38,8 +42,8 @@ export const Countdown3D: React.FC<Countdown3DProps> = ({ value }) => {
           reducedMotion ? '' : 'countdown-pop'
         }`}
       >
-        {value}
+        {displayValue}
       </span>
     </div>
   );
-};
+});

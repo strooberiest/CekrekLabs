@@ -6,7 +6,10 @@ import {
   computeFramedVideoDimensions,
   sampleSlotFrameIndex,
 } from '../features/livePhoto/videoMath';
-import { extractSlotSegmentFromRecording } from '../features/livePhoto/useLivePhotoRecorder';
+import {
+  PREFERRED_VIDEO_MIME_TYPES,
+  extractSlotSegmentFromRecording,
+} from '../features/livePhoto/useLivePhotoRecorder';
 import { hasAnyLivePhotoMotion } from '../features/livePhoto/liveVideoJobManager';
 import type { FullSessionLiveRecording, SlotLivePhoto } from '../features/livePhoto/types';
 import { BoothPage } from '../pages/BoothPage';
@@ -53,6 +56,12 @@ vi.mock('../features/camera/useCamera', () => ({
       videoRef,
       streamRef,
       cameraSettings: null,
+      getLiveFpsSnapshot: () => ({
+        requestedFps: 30,
+        settingsFps: 30,
+        measuredFps: 30,
+        sampleCount: 30,
+      }),
       isReady: mockVideoDims.ready,
       isLoading: false,
       error: null,
@@ -252,10 +261,19 @@ describe('HD MP4 Live Photo Pipeline', () => {
     );
 
     expect(screen.queryByTestId('live-photo-toggle')).toBeNull();
+    expect(screen.queryByTestId('live-photo-opt-out')).toBeNull();
     expect(screen.queryByRole('button', { name: /timer/i })).toBeNull();
     expect(screen.getByTestId('live-photo-consent-notice')).toBeInTheDocument();
     expect(useSessionStore.getState().timerSeconds).toBe(5);
     expect(useSessionStore.getState().livePhotoEnabled).toBe(true);
+
+    // Hardware-accelerated H.264 & lightweight VP8 must always be prioritized ahead of CPU-heavy software VP9
+    const h264Idx = PREFERRED_VIDEO_MIME_TYPES.findIndex((m) => m.includes('avc1'));
+    const vp8Idx = PREFERRED_VIDEO_MIME_TYPES.findIndex((m) => m.includes('vp8'));
+    const vp9Idx = PREFERRED_VIDEO_MIME_TYPES.findIndex((m) => m.includes('vp9'));
+    expect(h264Idx).toBeGreaterThanOrEqual(0);
+    expect(h264Idx).toBeLessThan(vp8Idx);
+    expect(vp8Idx).toBeLessThan(vp9Idx);
 
     fireEvent.click(screen.getByRole('button', { name: /mulai sesi foto otomatis/i }));
     for (const expectedDigit of ['5', '4', '3', '2', '1']) {

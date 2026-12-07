@@ -167,6 +167,8 @@ export interface UploadRawSessionVideoResponse {
   ffmpegAvailable: boolean;
   sourceFps?: number;
   slotFrames: Record<number, string[]>;
+  slotFrameFps?: Record<number, number>;
+  slotAlreadyMirrored?: Record<number, boolean>;
 }
 
 export async function uploadSessionRawVideo(
@@ -200,6 +202,8 @@ export async function uploadSessionRawVideo(
     ffmpegAvailable: Boolean(data.ffmpegAvailable),
     sourceFps: data.sourceFps,
     slotFrames: data.slotFrames ?? {},
+    slotFrameFps: data.slotFrameFps ?? {},
+    slotAlreadyMirrored: data.slotAlreadyMirrored ?? {},
   };
 }
 

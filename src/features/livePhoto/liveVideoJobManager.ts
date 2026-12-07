@@ -59,6 +59,34 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+function canvasToJpegBase64(canvas: HTMLCanvasElement, quality = 0.92): Promise<string> {
+  if (typeof canvas.toBlob === 'function') {
+    return new Promise((resolve) => {
+      canvas.toBlob(
+        async (blob) => {
+          if (blob && blob.size > 0) {
+            try {
+              const b64 = await blobToBase64(blob);
+              resolve(b64);
+              return;
+            } catch {
+              // Fall through to synchronous fallback
+            }
+          }
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          const comma = dataUrl.indexOf(',');
+          resolve(comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl);
+        },
+        'image/jpeg',
+        quality,
+      );
+    });
+  }
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  const comma = dataUrl.indexOf(',');
+  return Promise.resolve(comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl);
+}
+
 function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
@@ -264,24 +292,30 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
         throw new Error('FFmpeg tidak tersedia di backend lokal untuk konversi MP4.');
       }
 
+      // Preserve exact measured source FPS (e.g. 29.97 or 24.5) — NEVER round up or duplicate frames!
+      const rawMeasuredFps =
+        uploadRes.sourceFps && uploadRes.sourceFps > 0 && uploadRes.sourceFps <= 120
+          ? uploadRes.sourceFps
+          : rawSessionRecording.fps || LIVE_PHOTO_MAX_FPS;
       const effectiveFps = Math.max(
-        10,
-        Math.min(
-          LIVE_PHOTO_MAX_FPS,
-          Math.round(uploadRes.sourceFps || rawSessionRecording.fps || LIVE_PHOTO_MAX_FPS),
-        ),
+        5,
+        Math.min(LIVE_PHOTO_MAX_FPS, Math.round(rawMeasuredFps * 100) / 100),
       );
 
       store().setLiveVideoJob({
         status: 'rendering',
-        progress: 30,
+        progress: 35,
         framedFps: effectiveFps,
       });
 
-      const maxSlotFrameCount = Math.max(
-        0,
-        ...Array.from({ length: slotCount }, (_, idx) => uploadRes.slotFrames[idx]?.length ?? 0),
-      );
+      const activeSlotCounts: number[] = [];
+      for (let idx = 0; idx < slotCount; idx++) {
+        const len = uploadRes.slotFrames[idx]?.length ?? 0;
+        if (len >= 2) activeSlotCounts.push(len);
+      }
+
+      const maxSlotFrameCount = activeSlotCounts.length ? Math.max(...activeSlotCounts) : 0;
+      const minSlotFrameCount = activeSlotCounts.length ? Math.min(...activeSlotCounts) : 0;
 
       if (maxSlotFrameCount < 2) {
         if (uploadRes.session.liveVideoJob) {
@@ -292,7 +326,7 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
         return;
       }
 
-      // 2) Prepare shared frame compositor at exact native-ratio even HD dimensions (e.g. 590x1770 for 1:3)
+      // 2) Prepare shared frame compositor at exact native-ratio even HD dimensions (e.g. 590x1772 for 1:3)
       const composer = await prepareFrameComposer({
         ...composeOptions,
         renderStickers: true,
@@ -304,7 +338,15 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
       });
       if (!isStillActive()) return;
 
-      const totalTimelineFrames = Math.min(90, Math.max(2, maxSlotFrameCount));
+      // Eliminate resampling duplicate jitter: when all active slots have closely matched frame counts
+      // (within 25% of each other), lock timeline to `minSlotFrameCount` so EVERY slot advances strictly
+      // 1:1 chronologically with ZERO inserted duplicate frames (up to 180 frames = 6s @ 30fps)!
+      const useExactOneToOne =
+        minSlotFrameCount >= 2 && minSlotFrameCount >= Math.floor(maxSlotFrameCount * 0.75);
+      const totalTimelineFrames = Math.min(
+        180,
+        Math.max(2, useExactOneToOne ? minSlotFrameCount : maxSlotFrameCount),
+      );
 
       // 3) Fetch extracted source-FPS slot frames from localhost backend and decode
       const neededFetches: Array<{ slot: number; file: string; key: string }> = [];
@@ -313,7 +355,10 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
         for (let s = 0; s < slotCount; s++) {
           const files = uploadRes.slotFrames[s];
           if (!files || files.length < 2) continue;
-          const fi = sampleSlotFrameIndex(files.length, t, totalTimelineFrames);
+          const fi =
+            useExactOneToOne && t < files.length
+              ? t
+              : sampleSlotFrameIndex(files.length, t, totalTimelineFrames);
           const file = files[fi];
           const key = `${s}:${file}`;
           if (!seenKeys.has(key)) {
@@ -340,7 +385,7 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
           }),
         );
         store().setLiveVideoJob({
-          progress: 30 + Math.round(((i + slice.length) / Math.max(1, neededFetches.length)) * 22),
+          progress: 35 + Math.round(((i + slice.length) / Math.max(1, neededFetches.length)) * 20),
         });
       }
       if (!isStillActive()) return;
@@ -357,30 +402,35 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
         for (let s = 0; s < slotCount; s++) {
           const files = uploadRes.slotFrames[s];
           if (!files || files.length < 2) continue;
-          const fi = sampleSlotFrameIndex(files.length, t, totalTimelineFrames);
+          const fi =
+            useExactOneToOne && t < files.length
+              ? t
+              : sampleSlotFrameIndex(files.length, t, totalTimelineFrames);
           const file = files[fi];
           const img = slotImageMap.get(`${s}:${file}`);
           if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const desiredMirrored = Boolean(
+              composeOptions.photos[s]?.mirrored ??
+                livePhotos[s]?.mirrored ??
+                rawSessionRecording.mirrored,
+            );
+            const alreadyMirrored = Boolean(uploadRes.slotAlreadyMirrored?.[s]);
             overrides[s] = {
               source: img,
               width: img.naturalWidth,
               height: img.naturalHeight,
-              mirrored:
-                composeOptions.photos[s]?.mirrored ??
-                livePhotos[s]?.mirrored ??
-                rawSessionRecording.mirrored,
+              mirrored: desiredMirrored !== alreadyMirrored,
             };
           }
         }
 
         composer.renderFrame(renderCanvas, overrides);
-        const dataUrl = renderCanvas.toDataURL('image/jpeg', 0.92);
-        const comma = dataUrl.indexOf(',');
-        framesBase64.push(comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl);
+        const frameB64 = await canvasToJpegBase64(renderCanvas, 0.92);
+        framesBase64.push(frameB64);
 
-        if (t % 4 === 0 || t === totalTimelineFrames - 1) {
+        if (t % 3 === 0 || t === totalTimelineFrames - 1) {
           store().setLiveVideoJob({
-            progress: 52 + Math.round(((t + 1) / totalTimelineFrames) * 28),
+            progress: 55 + Math.round(((t + 1) / totalTimelineFrames) * 28),
           });
           await yieldToMainThread();
         }

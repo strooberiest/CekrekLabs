@@ -698,7 +698,7 @@ export const ReviewPage: React.FC = () => {
   const isSlotIdolEnabled = activeIdolOverlay ? activeIdolOverlay.enabled !== false : false;
 
   return (
-    <main className="relative z-10 flex min-h-[100dvh] w-full flex-col gap-3 p-4 lg:h-[100dvh] lg:overflow-hidden lg:p-5">
+    <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col gap-3 p-4 lg:overflow-hidden lg:p-5 lg:pb-2">
       {/* Minimal Editor Header (No Global Navbar) */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

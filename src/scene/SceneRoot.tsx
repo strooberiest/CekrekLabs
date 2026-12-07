@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { OrthographicCamera, View } from '@react-three/drei';
 import * as THREE from 'three';
 import { Baseplate, type BaseplateTheme } from './Baseplate';
@@ -123,8 +123,24 @@ const STACKED_CORNER_BRICKS: StackedBrickSpec[] = [
 ];
 
 /**
+ * Triggers an on-demand WebGL frame only when theme or viewport changes,
+ * eliminating continuous 60 FPS GPU/CPU background rendering behind /booth recording.
+ */
+const DemandSceneInvalidator: React.FC<{ theme: BaseplateTheme }> = ({ theme }) => {
+  const invalidate = useThree((s) => s.invalidate);
+  const size = useThree((s) => s.size);
+
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, theme, size.width, size.height]);
+
+  return null;
+};
+
+/**
  * Single persistent WebGL Canvas locked at TRUE 90° overhead Orthographic perspective.
  * Zero tilt, zero orbit, zero isometric distortion — pure tabletop LEGO baseplate.
+ * Uses `frameloop="demand"` so the static 3D baseplate uses 0% GPU/CPU during camera recording.
  */
 export const SceneRoot: React.FC<SceneRootProps> = ({ theme, eventSource }) => {
   const { available, setContextLost } = useWebGLState();
@@ -185,6 +201,7 @@ export const SceneRoot: React.FC<SceneRootProps> = ({ theme, eventSource }) => {
 
       <div className="pointer-events-none fixed inset-0 z-0">
         <Canvas
+          frameloop="demand"
           shadows="percentage"
           dpr={dpr}
           eventSource={eventSource ?? undefined}
@@ -192,11 +209,11 @@ export const SceneRoot: React.FC<SceneRootProps> = ({ theme, eventSource }) => {
           gl={{
             antialias: true,
             alpha: true,
-            powerPreference: 'high-performance',
+            powerPreference: 'default',
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.02,
           }}
-          onCreated={({ gl }) => {
+          onCreated={({ gl, invalidate }) => {
             const canvas = gl.domElement;
             const handleLost = (e: Event) => {
               e.preventDefault();
@@ -204,11 +221,14 @@ export const SceneRoot: React.FC<SceneRootProps> = ({ theme, eventSource }) => {
             };
             const handleRestored = () => {
               setContextLost(false);
+              invalidate();
             };
             canvas.addEventListener('webglcontextlost', handleLost, false);
             canvas.addEventListener('webglcontextrestored', handleRestored, false);
+            invalidate();
           }}
         >
+          <DemandSceneInvalidator theme={theme} />
           <View.Port />
         </Canvas>
       </div>

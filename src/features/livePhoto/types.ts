@@ -4,7 +4,7 @@ export const LIVE_PHOTO_MAX_FPS = 30;
 export const LIVE_PHOTO_PRE_SHUTTER_MS = 1500;
 export const LIVE_PHOTO_POST_SHUTTER_MS = 1500;
 export const LIVE_PHOTO_TOTAL_MS = LIVE_PHOTO_PRE_SHUTTER_MS + LIVE_PHOTO_POST_SHUTTER_MS;
-export const LIVE_PHOTO_VIDEO_BITRATE_BPS = 4_000_000; // 4 Mbps (within 3-5 Mbps HD target)
+export const LIVE_PHOTO_VIDEO_BITRATE_BPS = 5_000_000; // 5 Mbps (within 4-6 Mbps HD target)
 export const LIVE_RAW_MP4_FILENAME = 'cekreklabs-live-raw.mp4';
 export const LIVE_FRAMED_MP4_FILENAME = 'cekreklabs-live-framed.mp4';
 
@@ -52,8 +52,18 @@ export interface FullSessionLiveRecording {
   videoMimeType?: string | null;
   /** Optional fallback frame array (empty when using native MediaRecorder) */
   frames: LivePhotoFrame[];
-  /** Actual camera track FPS reported by MediaStreamTrack.getSettings() */
+  /** Actual camera track FPS (prefers real requestVideoFrameCallback measurement when available) */
   fps: number;
+  /** Target FPS requested from getUserMedia */
+  requestedFps?: number;
+  /** Frame rate reported by MediaStreamTrack.getSettings() */
+  settingsFps?: number;
+  /** Actual frames/sec delivered by camera during recording (requestVideoFrameCallback) */
+  measuredCameraFps?: number;
+  /** Actual count of video frames presented during active recording */
+  measuredFrameCount?: number;
+  /** Video bitrate configured on MediaRecorder (bps) */
+  videoBitsPerSecond?: number;
   startedAt: number;
   endedAt: number;
   /** True active session recording duration in ms (follows actual session length) */

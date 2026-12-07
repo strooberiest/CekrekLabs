@@ -66,27 +66,43 @@ const AppShell: React.FC = () => {
     location.pathname.startsWith('/send-photo') ||
     location.pathname.startsWith('/thank-you');
 
+  const isViewportLockedRoute =
+    location.pathname.startsWith('/booth') || location.pathname.startsWith('/review');
+
   return (
-    <div ref={setContainerEl} className="relative min-h-screen w-full overflow-x-clip">
+    <div
+      ref={setContainerEl}
+      className={`relative flex min-h-[100dvh] w-full flex-col overflow-x-clip ${
+        isViewportLockedRoute ? 'lg:h-[100dvh] lg:overflow-hidden' : ''
+      }`}
+    >
       <SceneRoot theme={theme} eventSource={containerEl} />
       {!hideGlobalNavbar && <Navbar />}
       <WebGLFallbackBanner />
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/mode" element={<Navigate to="/frames" replace />} />
-        <Route path="/idols" element={<Navigate to="/frames" replace />} />
-        <Route path="/idols/:groupId" element={<Navigate to="/frames" replace />} />
-        <Route path="/idols/poses" element={<Navigate to="/frames" replace />} />
-        <Route path="/frames" element={<FramesPage />} />
-        <Route path="/booth" element={<BoothPage />} />
-        <Route path="/review" element={<ReviewPage />} />
-        <Route path="/send-photo" element={<SendPhotoPage />} />
-        <Route path="/thank-you" element={<ThankYouPage />} />
-        <Route path="/print" element={<Navigate to="/send-photo" replace />} />
-        <Route path="/result" element={<Navigate to="/thank-you" replace />} />
-        <Route path="/sample-board" element={<SampleBoardPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/mode" element={<Navigate to="/frames" replace />} />
+          <Route path="/idols" element={<Navigate to="/frames" replace />} />
+          <Route path="/idols/:groupId" element={<Navigate to="/frames" replace />} />
+          <Route path="/idols/poses" element={<Navigate to="/frames" replace />} />
+          <Route path="/frames" element={<FramesPage />} />
+          <Route path="/booth" element={<BoothPage />} />
+          <Route path="/review" element={<ReviewPage />} />
+          <Route path="/send-photo" element={<SendPhotoPage />} />
+          <Route path="/thank-you" element={<ThankYouPage />} />
+          <Route path="/print" element={<Navigate to="/send-photo" replace />} />
+          <Route path="/result" element={<Navigate to="/thank-you" replace />} />
+          <Route path="/sample-board" element={<SampleBoardPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
+      <footer
+        aria-label="Hak cipta CekrekLabs"
+        className="relative z-10 w-full shrink-0 px-4 py-2 text-center text-xs font-medium tracking-wide text-[#E6F4FF]/85"
+      >
+        <p data-testid="app-copyright">{id.meta.copyright()}</p>
+      </footer>
     </div>
   );
 };

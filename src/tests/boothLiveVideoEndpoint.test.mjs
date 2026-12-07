@@ -7,7 +7,13 @@ import zlib from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { handleBoothApiRequest } from '../../server/boothService.mjs';
-import { checkFfmpegAvailable, getFfmpegBin, probeMediaFile } from '../../server/ffmpegService.mjs';
+import {
+  analyzeVideoMotionQuality,
+  checkFfmpegAvailable,
+  encodeRawSessionMp4,
+  getFfmpegBin,
+  probeMediaFile,
+} from '../../server/ffmpegService.mjs';
 
 const execFileAsync = promisify(execFile);
 const createdSessionIds = [];
@@ -218,5 +224,79 @@ describe('Booth Service HD MP4 Live Photo Endpoints & Session Isolation', () => 
     const sessionFiles = fs.readdirSync(sessionDir);
     expect(sessionFiles.some((f) => f.endsWith('.gif'))).toBe(false);
     expect(fs.existsSync(path.join(sessionDir, 'work'))).toBe(false);
+  }, 60_000);
+
+  it('never fabricates 30 FPS by duplicating frames on low-FPS headerless WebM sources and objectively detects fake duplicated 30 FPS videos', async () => {
+    const ffmpeg = await checkFfmpegAvailable();
+    if (!ffmpeg.available) return;
+
+    const sessionId = `bp-mp4-motion-${Date.now()}`;
+    createdSessionIds.push(sessionId);
+    const dir = path.resolve(process.cwd(), '.booth-runtime', 'sessions', sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+
+    // 1) Create a 2-second 15 FPS moving WebM (simulates Chromium MediaRecorder in low-light mode with missing duration header)
+    const raw15Webm = path.join(dir, 'src-15fps.webm');
+    const out15Mp4 = path.join(dir, 'out-15fps.mp4');
+    await execFileAsync(getFfmpegBin(), [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=640x360:rate=15:duration=2',
+      '-c:v',
+      'libvpx',
+      '-deadline',
+      'realtime',
+      '-cpu-used',
+      '8',
+      '-live',
+      '1',
+      '-an',
+      raw15Webm,
+    ]);
+
+    await encodeRawSessionMp4({ inputPath: raw15Webm, outputPath: out15Mp4, mirrored: false });
+    const real15Metrics = await analyzeVideoMotionQuality(out15Mp4);
+    expect(real15Metrics.frameCount).toBeGreaterThanOrEqual(28);
+    expect(real15Metrics.frameCount).toBeLessThanOrEqual(32); // MUST stay ~30 frames (15fps*2s), NEVER duplicated to 60!
+    expect(real15Metrics.avgFps).toBeGreaterThanOrEqual(13.5);
+    expect(real15Metrics.avgFps).toBeLessThanOrEqual(16.5);
+    expect(real15Metrics.duplicateFrameRatio).toBeLessThan(0.05);
+    expect(real15Metrics.hasFastStart).toBe(true);
+
+    // 2) Negative control: deliberately duplicate 15fps -> 30fps and verify analyzer catches fake 30fps!
+    const fake30Mp4 = path.join(dir, 'fake-30fps.mp4');
+    await execFileAsync(getFfmpegBin(), [
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=640x360:rate=15:duration=2',
+      '-vf',
+      'fps=30',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      fake30Mp4,
+    ]);
+    const fake30Metrics = await analyzeVideoMotionQuality(fake30Mp4);
+    expect(fake30Metrics.avgFps).toBeGreaterThanOrEqual(28);
+    expect(fake30Metrics.duplicateFrameRatio).toBeGreaterThan(0.35);
+
+    // 3) Verify /api/booth/diagnostics/analyze endpoint returns accurate source & MP4 telemetry
+    const diagRes = await invokeBoothApi('POST', '/api/booth/diagnostics/analyze', {
+      videoBase64: fs.readFileSync(raw15Webm).toString('base64'),
+      videoMimeType: 'video/webm',
+      mirrored: false,
+    });
+    expect(diagRes.statusCode).toBe(200);
+    expect(diagRes.json.ok).toBe(true);
+    expect(diagRes.json.source.frameCount).toBeGreaterThanOrEqual(28);
+    expect(diagRes.json.transcodedMp4.duplicateFrameRatio).toBeLessThan(0.05);
   }, 60_000);
 });

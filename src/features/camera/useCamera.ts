@@ -10,14 +10,27 @@ export interface CameraDeviceInfo {
 export interface CameraTrackSettings {
   width: number;
   height: number;
+  /** Frame rate reported by MediaStreamTrack.getSettings() */
   frameRate: number;
+  /** Target FPS requested via getUserMedia constraints */
+  requestedFps: number;
+  /** Actual measured frame rate delivered by camera via requestVideoFrameCallback (0 if unavailable) */
+  measuredFps: number;
   deviceId?: string;
+}
+
+export interface CameraLiveFpsSnapshot {
+  requestedFps: number;
+  settingsFps: number;
+  measuredFps: number;
+  sampleCount: number;
 }
 
 export interface UseCameraResult {
   videoRef: React.RefObject<HTMLVideoElement>;
   streamRef: React.RefObject<MediaStream | null>;
   cameraSettings: CameraTrackSettings | null;
+  getLiveFpsSnapshot: () => CameraLiveFpsSnapshot;
   isReady: boolean;
   isLoading: boolean;
   error: string | null;
@@ -29,10 +42,21 @@ export interface UseCameraResult {
   capturePhoto: (mirrored: boolean, cropAspect?: number) => CapturedPhoto | null;
 }
 
+const REQUESTED_CAMERA_WIDTH = 1280;
+const REQUESTED_CAMERA_HEIGHT = 720;
+const REQUESTED_CAMERA_FPS = 30;
+
 export function useCamera(): UseCameraResult {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mountedRef = useRef(true);
+  // Zero-re-render refs for real camera FPS measurement (requestVideoFrameCallback) and canvas reuse
+  const rvfcHandleRef = useRef<number | null>(null);
+  const frameTimestampsRef = useRef<number[]>([]);
+  const measuredFpsRef = useRef<number>(0);
+  const settingsFpsRef = useRef<number>(0);
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rawCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [isReady, setIsReady] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -42,7 +66,64 @@ export function useCamera(): UseCameraResult {
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
   const [cameraSettings, setCameraSettings] = useState<CameraTrackSettings | null>(null);
 
+  const stopFpsMonitor = useCallback(() => {
+    const video = videoRef.current;
+    if (
+      rvfcHandleRef.current !== null &&
+      video &&
+      typeof video.cancelVideoFrameCallback === 'function'
+    ) {
+      try {
+        video.cancelVideoFrameCallback(rvfcHandleRef.current);
+      } catch {
+        // Ignore
+      }
+    }
+    rvfcHandleRef.current = null;
+    frameTimestampsRef.current = [];
+    measuredFpsRef.current = 0;
+  }, []);
+
+  const startFpsMonitor = useCallback(() => {
+    stopFpsMonitor();
+    const video = videoRef.current;
+    if (!video || typeof video.requestVideoFrameCallback !== 'function') return;
+
+    const onFrame = (now: DOMHighResTimeStamp) => {
+      if (!mountedRef.current || !streamRef.current) {
+        rvfcHandleRef.current = null;
+        return;
+      }
+      const stamps = frameTimestampsRef.current;
+      stamps.push(now);
+      // Keep sliding 2-second window for accurate real delivered FPS without ever triggering React re-renders
+      const cutoff = now - 2000;
+      while (stamps.length > 2 && stamps[0] < cutoff) {
+        stamps.shift();
+      }
+      if (stamps.length >= 6) {
+        const spanSec = (stamps[stamps.length - 1] - stamps[0]) / 1000;
+        if (spanSec > 0.2) {
+          measuredFpsRef.current = Math.round(((stamps.length - 1) / spanSec) * 100) / 100;
+        }
+      }
+      rvfcHandleRef.current = video.requestVideoFrameCallback(onFrame);
+    };
+
+    rvfcHandleRef.current = video.requestVideoFrameCallback(onFrame);
+  }, [stopFpsMonitor]);
+
+  const getLiveFpsSnapshot = useCallback((): CameraLiveFpsSnapshot => {
+    return {
+      requestedFps: REQUESTED_CAMERA_FPS,
+      settingsFps: settingsFpsRef.current,
+      measuredFps: measuredFpsRef.current,
+      sampleCount: frameTimestampsRef.current.length,
+    };
+  }, []);
+
   const stopCamera = useCallback(() => {
+    stopFpsMonitor();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
         track.onended = null;
@@ -53,12 +134,13 @@ export function useCamera(): UseCameraResult {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    settingsFpsRef.current = 0;
     if (mountedRef.current) {
       setIsReady(false);
       setIsLoading(false);
       setCameraSettings(null);
     }
-  }, []);
+  }, [stopFpsMonitor]);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -99,15 +181,15 @@ export function useCamera(): UseCameraResult {
       const videoConstraints: MediaTrackConstraints = deviceId
         ? {
             deviceId: { exact: deviceId },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            frameRate: { ideal: 30 },
+            width: { ideal: REQUESTED_CAMERA_WIDTH },
+            height: { ideal: REQUESTED_CAMERA_HEIGHT },
+            frameRate: { ideal: REQUESTED_CAMERA_FPS, max: REQUESTED_CAMERA_FPS },
           }
         : {
             facingMode: { ideal: targetFacing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            frameRate: { ideal: 30 },
+            width: { ideal: REQUESTED_CAMERA_WIDTH },
+            height: { ideal: REQUESTED_CAMERA_HEIGHT },
+            frameRate: { ideal: REQUESTED_CAMERA_FPS, max: REQUESTED_CAMERA_FPS },
           };
 
       try {
@@ -159,18 +241,22 @@ export function useCamera(): UseCameraResult {
 
         if (mountedRef.current) {
           const settings = track?.getSettings?.();
-          const actualW = settings?.width || video?.videoWidth || 1280;
-          const actualH = settings?.height || video?.videoHeight || 720;
+          const actualW = settings?.width || video?.videoWidth || REQUESTED_CAMERA_WIDTH;
+          const actualH = settings?.height || video?.videoHeight || REQUESTED_CAMERA_HEIGHT;
           const actualFps =
             typeof settings?.frameRate === 'number' && settings.frameRate > 0
               ? Math.round(settings.frameRate * 100) / 100
-              : 30;
+              : REQUESTED_CAMERA_FPS;
+          settingsFpsRef.current = actualFps;
           setCameraSettings({
             width: actualW,
             height: actualH,
             frameRate: actualFps,
+            requestedFps: REQUESTED_CAMERA_FPS,
+            measuredFps: 0,
             deviceId: settings?.deviceId,
           });
+          startFpsMonitor();
           setIsReady(true);
           setIsLoading(false);
           setFacingMode(targetFacing);
@@ -194,7 +280,7 @@ export function useCamera(): UseCameraResult {
         return false;
       }
     },
-    [facingMode, refreshDevices, stopCamera],
+    [facingMode, refreshDevices, startFpsMonitor, stopCamera],
   );
 
   const switchCamera = useCallback(async () => {
@@ -236,13 +322,15 @@ export function useCamera(): UseCameraResult {
         }
       }
 
-      const canvas = document.createElement('canvas');
-      canvas.width = sw;
-      canvas.height = sh;
+      const canvas = captureCanvasRef.current ?? document.createElement('canvas');
+      captureCanvasRef.current = canvas;
+      if (canvas.width !== sw) canvas.width = sw;
+      if (canvas.height !== sh) canvas.height = sh;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
       // Keep raw un-filtered capture so filters & adjustments stay non-destructive in Review/Editor
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
@@ -250,11 +338,13 @@ export function useCamera(): UseCameraResult {
       // (single encode, BEFORE any editor crop, filter, adjustment, frame, idol, or sticker).
       let originalDataUrl = viewportDataUrl;
       if (sx !== 0 || sy !== 0 || sw !== vw || sh !== vh || mirrored) {
-        const rawCanvas = document.createElement('canvas');
-        rawCanvas.width = vw;
-        rawCanvas.height = vh;
+        const rawCanvas = rawCanvasRef.current ?? document.createElement('canvas');
+        rawCanvasRef.current = rawCanvas;
+        if (rawCanvas.width !== vw) rawCanvas.width = vw;
+        if (rawCanvas.height !== vh) rawCanvas.height = vh;
         const rawCtx = rawCanvas.getContext('2d');
         if (rawCtx) {
+          rawCtx.setTransform(1, 0, 0, 1, 0, 0);
           if (mirrored) {
             rawCtx.translate(vw, 0);
             rawCtx.scale(-1, 1);
@@ -293,6 +383,7 @@ export function useCamera(): UseCameraResult {
     videoRef,
     streamRef,
     cameraSettings,
+    getLiveFpsSnapshot,
     isReady,
     isLoading,
     error,

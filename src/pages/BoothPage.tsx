@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Camera,
@@ -24,6 +24,7 @@ import {
   extractSlotSegmentFromRecording,
   useLivePhotoRecorder,
 } from '../features/livePhoto/useLivePhotoRecorder';
+import { BoothDiagnosticOverlay } from '../features/livePhoto/BoothDiagnosticOverlay';
 import { IdolBoothPanel } from '../features/idols/components/IdolBoothPanel';
 import { LiveIdolOverlay } from '../features/idols/components/LiveIdolOverlay';
 import { useIdolManifest } from '../features/idols/hooks/useIdolManifest';
@@ -76,6 +77,11 @@ function readFileAsPhoto(file: File): Promise<CapturedPhoto> {
 
 export const BoothPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const diagnosticMode = useMemo(
+    () => new URLSearchParams(location.search).get('diag') === '1',
+    [location.search],
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraStageRef = useRef<HTMLDivElement | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
@@ -92,11 +98,9 @@ export const BoothPage: React.FC = () => {
   const livePhotoEnabled = useSessionStore((s) => s.livePhotoEnabled);
   const soundEnabled = useSessionStore((s) => s.soundEnabled);
   const retakeSlot = useSessionStore((s) => s.retakeSlot);
-  const countdownValue = useSessionStore((s) => s.countdownValue);
 
   const setPhase = useSessionStore((s) => s.setPhase);
   const setMirror = useSessionStore((s) => s.setMirror);
-  const setLivePhotoEnabled = useSessionStore((s) => s.setLivePhotoEnabled);
   const setCountdownValue = useSessionStore((s) => s.setCountdownValue);
   const setPhotoForSlot = useSessionStore((s) => s.setPhotoForSlot);
   const setLivePhotoForSlot = useSessionStore((s) => s.setLivePhotoForSlot);
@@ -138,6 +142,7 @@ export const BoothPage: React.FC = () => {
     videoRef,
     streamRef,
     cameraSettings,
+    getLiveFpsSnapshot,
     isReady,
     isLoading,
     error: cameraError,
@@ -597,11 +602,13 @@ export const BoothPage: React.FC = () => {
         ? videoRef.current.srcObject
         : null);
     if (livePhotoEnabled && activeStream && videoRef.current && videoRef.current.videoWidth > 0) {
+      const liveFpsSnapshot = getLiveFpsSnapshot?.();
       const started = startSessionRecording({
         sessionId,
         stream: activeStream,
         mirrored: mirror,
         cameraSettings,
+        measuredFpsHint: liveFpsSnapshot?.measuredFps ?? 0,
       });
       liveRecordingActiveRef.current = started;
     } else {
@@ -712,7 +719,7 @@ export const BoothPage: React.FC = () => {
 
   if (!frame) return null;
 
-  const isCapturingUi = sessionRunning || countdownValue !== null;
+  const isCapturingUi = sessionRunning;
   const captureProgressCurrent =
     capturingSlotIdx !== null
       ? capturingSlotIdx + 1
@@ -729,7 +736,7 @@ export const BoothPage: React.FC = () => {
   const showEditingIndicator = !isCapturingUi && frameSupportsIdol;
 
   return (
-    <main className="relative z-10 flex min-h-[100dvh] w-full flex-col p-4 lg:h-[100dvh] lg:overflow-hidden lg:p-5">
+    <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col p-4 lg:overflow-hidden lg:p-5 lg:pb-2">
       {/* Hidden upload input */}
       <input
         ref={fileInputRef}
@@ -855,7 +862,7 @@ export const BoothPage: React.FC = () => {
               </div>
             )}
 
-            {/* Subtle Continuous Live Photo Recording Indicator (active during full session) */}
+            {/* Subtle Continuous Live Photo Recording Indicator (zero backdrop-blur/pulse GPU overhead during recording) */}
             {isSessionRecording && !paused && (
               <div
                 role="status"
@@ -863,8 +870,8 @@ export const BoothPage: React.FC = () => {
                 data-testid="live-photo-recording-hud"
                 className="pointer-events-none absolute right-3.5 top-3.5 z-30"
               >
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#071829]/82 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#FFF9EB] shadow-[0_6px_14px_rgba(0,0,0,0.4)] backdrop-blur-sm">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#E52420]" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap bg-[#071829]/92 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#FFF9EB] shadow-[0_4px_10px_rgba(0,0,0,0.4)]">
+                  <span className="h-2 w-2 rounded-full bg-[#E52420]" aria-hidden="true" />
                   <span>LIVE</span>
                 </span>
               </div>
@@ -959,8 +966,8 @@ export const BoothPage: React.FC = () => {
               </div>
             )}
 
-            {/* Centered Large Countdown Brick (z-30) */}
-            <Countdown3D value={countdownValue} />
+            {/* Centered Large Countdown Brick (z-30, store-subscribed directly so countdown ticks never re-render BoothPage) */}
+            <Countdown3D />
 
             {/* Brief Shutter Flash (z-40) */}
             {flashActive && (
@@ -1045,7 +1052,7 @@ export const BoothPage: React.FC = () => {
             {/* BOTTOM-CENTER: Iconic Red Square LEGO Brick Shutter Button */}
             <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3">
               {sessionRunning ? (
-                <div className="flex items-center gap-2.5 bg-[#071829]/82 px-3 py-2 shadow-[0_10px_22px_rgba(0,0,0,0.42)] backdrop-blur-md">
+                <div className="flex items-center gap-2.5 bg-[#071829]/92 px-3 py-2 shadow-[0_8px_18px_rgba(0,0,0,0.42)]">
                   <span className="whitespace-nowrap px-1 text-xs font-extrabold uppercase tracking-wider text-[#FFE673]">
                     {paused
                       ? id.booth.paused
@@ -1136,11 +1143,11 @@ export const BoothPage: React.FC = () => {
         <aside
           aria-label={id.booth.livePreviewAria}
           style={{
-            backgroundColor: 'rgba(6, 94, 145, 0.86)',
+            backgroundColor: 'rgba(6, 94, 145, 0.92)',
             boxShadow:
               'inset 2px 2px 0 rgba(145, 212, 255, 0.28), inset -2px -3px 0 rgba(3, 46, 78, 0.62), 0 14px 28px rgba(4, 24, 44, 0.36)',
           }}
-          className="plastic-grain flex min-h-[340px] min-w-0 flex-col items-center gap-3 p-3.5 text-[#FFF9EB] backdrop-blur-[2px] lg:min-h-0"
+          className="plastic-grain flex min-h-[340px] min-w-0 flex-col items-center gap-3 p-3.5 text-[#FFF9EB] lg:min-h-0"
         >
           {/* Simple Progress Indicator */}
           <div className="flex w-full shrink-0 flex-col gap-1">
@@ -1191,12 +1198,13 @@ export const BoothPage: React.FC = () => {
                 slotClickDisabled={sessionRunning || retakeSlot !== null}
                 slotMode="booth"
                 previewMaxDimension={720}
+                suspendPreviewRender={sessionRunning}
                 className="h-full w-full"
               />
             </div>
           </div>
 
-          {/* Subtle pre-session Live Photo notice & quiet opt-out (never clutters camera toolbar) */}
+          {/* Subtle pre-session Live Photo recording notice (no Timer or Live Photo toggle buttons shown) */}
           {!sessionRunning && (
             <div
               data-testid="live-photo-consent-notice"
@@ -1205,27 +1213,20 @@ export const BoothPage: React.FC = () => {
               <span className="font-semibold">
                 {livePhotoEnabled ? id.booth.livePhotoInfoOn : id.booth.livePhotoInfoOff}
               </span>
-              <button
-                type="button"
-                data-testid="live-photo-opt-out"
-                aria-pressed={livePhotoEnabled}
-                onClick={() => {
-                  playBrickSnap(soundEnabled);
-                  const next = !livePhotoEnabled;
-                  setLivePhotoEnabled(next);
-                  if (!next) {
-                    stopLiveRecorder();
-                    liveRecordingActiveRef.current = false;
-                  }
-                }}
-                className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[10px] font-extrabold text-[#FFE673] underline decoration-[#FFE673]/60 underline-offset-2 hover:text-white"
-              >
-                {livePhotoEnabled ? id.booth.livePhotoDisable : id.booth.livePhotoEnable}
-              </button>
             </div>
           )}
         </aside>
       </div>
+
+      {/* Opt-in Operator Diagnostic Overlay (ONLY active when visiting /booth?diag=1) */}
+      {diagnosticMode && isReady && (
+        <BoothDiagnosticOverlay
+          streamRef={streamRef}
+          cameraSettings={cameraSettings}
+          getLiveFpsSnapshot={getLiveFpsSnapshot}
+          mirror={mirror}
+        />
+      )}
     </main>
   );
 };

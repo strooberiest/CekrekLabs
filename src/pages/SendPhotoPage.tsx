@@ -180,7 +180,7 @@ export const SendPhotoPage: React.FC = () => {
   };
 
   return (
-    <main className="relative z-10 flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-6 sm:px-8">
+    <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center justify-center px-4 py-6 sm:px-8">
       <div className="flex w-full max-w-5xl flex-col gap-5">
         {/* Compact Top Brand Bar: CekrekLabs LEGO brick logo + Compact Print Status Indicator */}
         <header className="flex flex-wrap items-center justify-between gap-3">

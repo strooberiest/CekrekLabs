@@ -63,6 +63,8 @@ interface ComposedFramePreviewProps {
   livePhotos?: Record<number, SlotLivePhoto>;
   /** When true, plays all slots' Live Photo video motion inside the preview card */
   isPlayingLive?: boolean;
+  /** When true (e.g. during active camera recording), suspends expensive canvas re-compositing on the main thread */
+  suspendPreviewRender?: boolean;
   className?: string;
 }
 
@@ -70,7 +72,7 @@ interface ComposedFramePreviewProps {
  * Renders a pixel-accurate preview using the exact same Canvas compositing
  * pipeline as final HD export, with optional interactive sticker layer & drop zone.
  */
-export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = ({
+export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = React.memo(({
   frame,
   photos,
   crops,
@@ -99,6 +101,7 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = ({
   previewMaxDimension = 720,
   livePhotos,
   isPlayingLive = false,
+  suspendPreviewRender = false,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -112,6 +115,9 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = ({
   const renderSeq = useRef(0);
 
   useEffect(() => {
+    // Skip expensive synchronous 720px PNG canvas compositing while MediaRecorder is actively recording
+    if (suspendPreviewRender) return;
+
     const seq = ++renderSeq.current;
     let cancelled = false;
 
@@ -161,6 +167,7 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = ({
     texts,
     idolOverlays,
     previewMaxDimension,
+    suspendPreviewRender,
   ]);
 
   // Shared-pipeline 20 FPS Live Photo playback (supports both MediaRecorder videoUrl segments & legacy frame arrays)
@@ -614,4 +621,4 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = ({
       )}
     </div>
   );
-};
+});

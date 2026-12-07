@@ -142,7 +142,7 @@ export const ThankYouPage: React.FC = () => {
   if (!hasActiveSession) return null;
 
   return (
-    <main className="relative z-10 flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 py-8 sm:px-8">
+    <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center justify-center px-4 py-8 sm:px-8">
       <div
         style={{
           backgroundColor: 'rgba(6, 94, 145, 0.90)',

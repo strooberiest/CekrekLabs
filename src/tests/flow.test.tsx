@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { HomePage } from '../pages/HomePage';
+import { App } from '../app/App';
 import { FramesPage } from '../pages/FramesPage';
 import { BoothPage } from '../pages/BoothPage';
 import { ReviewPage } from '../pages/ReviewPage';
@@ -82,25 +82,21 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     useIdolStore.getState().setManifest(TEST_MANIFEST);
   });
 
-  it('routes Homepage MULAI FOTO directly to /frames (no /mode)', () => {
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <LocationEcho />
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/frames" element={<FramesPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+  it('renders dynamic CekrekLabs copyright footer across all routes and routes Homepage MULAI FOTO directly to /frames (no /mode)', () => {
+    window.history.pushState({}, '', '/');
+    render(<App />);
 
     const currentYear = new Date().getFullYear();
-    expect(screen.getByTestId('homepage-copyright').textContent).toBe(
+    expect(screen.getByTestId('app-copyright').textContent).toBe(
       `© ${currentYear} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
     );
 
     const startBtn = screen.getByRole('button', { name: /mulai foto/i });
     fireEvent.click(startBtn);
-    expect(screen.getByTestId('location-path').textContent).toBe('/frames');
+    expect(window.location.pathname).toBe('/frames');
+    expect(screen.getByTestId('app-copyright').textContent).toBe(
+      `© ${currentYear} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
+    );
   });
 
   it('routes FramesPage GUNAKAN BINGKAI INI directly to fullscreen /booth', () => {

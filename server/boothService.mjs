@@ -34,6 +34,7 @@ import {
   validateRecipientEmail,
 } from './emailService.mjs';
 import {
+  analyzeVideoMotionQuality,
   checkFfmpegAvailable,
   encodeFramedSequenceToMp4,
   encodeRawSessionMp4,
@@ -798,29 +799,28 @@ export async function handleBoothApiRequest(req, res) {
       fs.writeFileSync(rawSourcePath, Buffer.from(stripDataUrlPrefix(body.videoBase64), 'base64'));
 
       const sourceProbe = await probeMediaFile(rawSourcePath).catch(() => null);
-      const actualSourceFps = Math.max(
-        10,
-        Math.min(30, Math.round(sourceProbe?.effectiveFps || Number(body.cameraFps) || 30)),
-      );
-
       const mirrored = Boolean(body.mirrored);
       const rawMp4Path = path.join(sessionDir, LIVE_RAW_MP4_ATTACHMENT_FILENAME);
 
       record.liveVideoJob = {
         ...(record.liveVideoJob || {}),
         status: 'encoding',
-        progress: 25,
+        progress: 20,
         framedFilename: LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
         rawFilename: LIVE_RAW_MP4_ATTACHMENT_FILENAME,
         cameraWidth: sourceProbe?.width || Number(body.cameraWidth) || 0,
         cameraHeight: sourceProbe?.height || Number(body.cameraHeight) || 0,
-        cameraFps: sourceProbe?.effectiveFps || Number(body.cameraFps) || actualSourceFps,
+        cameraFps:
+          sourceProbe && sourceProbe.effectiveFps > 0 && sourceProbe.effectiveFps <= 120
+            ? sourceProbe.effectiveFps
+            : Number(body.cameraFps) || 30,
         error: null,
         updatedAt: Date.now(),
       };
       persistSession(record);
 
-      // Run RAW MP4 encoding asynchronously in background so slot extraction & UI stay snappy
+      // Encode cekreklabs-live-raw.mp4 FIRST sequentially (zero CPU core thrashing on Intel MacBooks!)
+      // so per-slot extraction reads frame-accurately from clean H.264 90 kHz PTS without WebM keyframe drift.
       const rawEncodePromise = (async () => {
         const mp4Res = await encodeRawSessionMp4({
           inputPath: rawSourcePath,
@@ -840,27 +840,42 @@ export async function handleBoothApiRequest(req, res) {
         };
         persistSession(record);
         return mp4Res;
-      })().catch((err) => {
-        console.error('[booth-service] Raw MP4 FFmpeg encoding error:', err?.message || err);
-        return null;
-      });
+      })();
 
       activeRawEncodes.set(sessionId, rawEncodePromise);
-      void rawEncodePromise.finally(() => {
+      let rawMp4Result = null;
+      try {
+        rawMp4Result = await rawEncodePromise;
+      } catch (err) {
+        console.error('[booth-service] Raw MP4 FFmpeg encoding error:', err?.message || err);
+      } finally {
         if (activeRawEncodes.get(sessionId) === rawEncodePromise) {
           activeRawEncodes.delete(sessionId);
         }
-      });
+      }
 
-      // Extract crisp source-FPS per-slot frames (never duplicates frames!) for edited framed MP4 compositing
+      const rawTrueFps =
+        (rawMp4Result && rawMp4Result.effectiveFps > 0 && rawMp4Result.effectiveFps <= 120
+          ? rawMp4Result.effectiveFps
+          : sourceProbe && sourceProbe.effectiveFps > 0 && sourceProbe.effectiveFps <= 120
+            ? sourceProbe.effectiveFps
+            : Number(body.cameraFps) || 30);
+      const actualSourceFps = Math.max(5, Math.min(30, Math.round(rawTrueFps * 100) / 100));
+
+      // Extract frame-accurate, native-FPS per-slot frames (ZERO fake frame duplication, ZERO hardcoded 90-frame cap!)
       const slotFrames = {};
+      const slotFrameFps = {};
+      const slotAlreadyMirrored = {};
+      const useCleanRawMp4 = Boolean(rawMp4Result && fs.existsSync(rawMp4Path));
       const windows = Array.isArray(body.slotWindows) ? body.slotWindows.slice(0, 16) : [];
       for (const win of windows) {
         const slotId = Number(win?.slotId);
         if (!Number.isInteger(slotId) || slotId < 0 || slotId > 15) continue;
-        let sourceForSlot = rawSourcePath;
+        let sourceForSlot = useCleanRawMp4 ? rawMp4Path : rawSourcePath;
         let slotSourceFps = actualSourceFps;
+        let isRetake = false;
         if (typeof win.retakeVideoBase64 === 'string' && win.retakeVideoBase64.length >= 128) {
+          isRetake = true;
           const retakeMime = String(win.retakeMimeType || 'video/webm').toLowerCase();
           const retakeExt = retakeMime.includes('mp4') ? 'mp4' : 'webm';
           sourceForSlot = path.join(workDir, `retake-slot-${slotId}.${retakeExt}`);
@@ -868,7 +883,7 @@ export async function handleBoothApiRequest(req, res) {
             sourceForSlot,
             Buffer.from(stripDataUrlPrefix(win.retakeVideoBase64), 'base64'),
           );
-          slotSourceFps = 0; // probe retake clip's actual FPS
+          slotSourceFps = 0; // probe retake clip's true PTS FPS
         }
         const slotOutDir = path.join(workDir, `slot-${slotId}`);
         try {
@@ -879,12 +894,17 @@ export async function handleBoothApiRequest(req, res) {
             endMs: Number(win.endTimeMs) || 3000,
             targetMaxFps: 30,
             sourceFps: slotSourceFps,
-            maxFrames: 90,
+            maxFrames: 180,
             maxLongSide: 960,
           });
           slotFrames[slotId] = extracted.files;
+          slotFrameFps[slotId] = extracted.fps;
+          // Non-retake slots extracted from cekreklabs-live-raw.mp4 already have `mirrored` baked in
+          slotAlreadyMirrored[slotId] = !isRetake && useCleanRawMp4 && mirrored;
         } catch {
           slotFrames[slotId] = [];
+          slotFrameFps[slotId] = actualSourceFps;
+          slotAlreadyMirrored[slotId] = false;
         }
       }
 
@@ -892,6 +912,8 @@ export async function handleBoothApiRequest(req, res) {
         ffmpegAvailable: true,
         sourceFps: actualSourceFps,
         slotFrames,
+        slotFrameFps,
+        slotAlreadyMirrored,
         session: toPublicSessionState(record),
       });
       return true;
@@ -899,7 +921,7 @@ export async function handleBoothApiRequest(req, res) {
 
     // GET /api/booth/session/:id/slot-frame/:slot/:file — Serve extracted slot frame JPEG (token-authenticated)
     const slotFrameMatch =
-      /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/slot-frame\/(\d{1,2})\/(frame-\d{3}\.jpg)$/.exec(
+      /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/slot-frame\/(\d{1,2})\/(frame-\d{3,4}\.jpg)$/.exec(
         pathname,
       );
     if (req.method === 'GET' && slotFrameMatch) {
@@ -953,10 +975,10 @@ export async function handleBoothApiRequest(req, res) {
         return true;
       }
 
-      const body = await readJsonBody(req, 60 * 1024 * 1024);
+      const body = await readJsonBody(req, 90 * 1024 * 1024);
       const frames = Array.isArray(body.framesBase64) ? body.framesBase64 : [];
-      if (frames.length < 2 || frames.length > 180) {
-        sendJson(res, 400, { error: 'Between 2 and 180 composited frames are required.' });
+      if (frames.length < 2 || frames.length > 240) {
+        sendJson(res, 400, { error: 'Between 2 and 240 composited frames are required.' });
         return true;
       }
 
@@ -969,14 +991,16 @@ export async function handleBoothApiRequest(req, res) {
       for (let i = 0; i < frames.length; i++) {
         const b64 = frames[i];
         if (typeof b64 !== 'string' || b64.length < 32) continue;
-        const idxStr = String(i + 1).padStart(3, '0');
+        const idxStr = String(i + 1).padStart(4, '0');
         fs.writeFileSync(
           path.join(framedDir, `frame-${idxStr}.jpg`),
           Buffer.from(stripDataUrlPrefix(b64), 'base64'),
         );
       }
 
-      const fps = Math.min(30, Math.max(10, Math.round(Number(body.fps) || 30)));
+      // Preserve exact fractional source FPS (e.g. 29.97 or 24.5) instead of snapping to 30
+      const rawFpsNum = Number(body.fps);
+      const fps = Math.min(30, Math.max(5, Number.isFinite(rawFpsNum) && rawFpsNum > 0 ? Math.round(rawFpsNum * 100) / 100 : 30));
       const framedMp4Path = path.join(sessionDir, LIVE_FRAMED_MP4_ATTACHMENT_FILENAME);
 
       const framedRes = await encodeFramedSequenceToMp4({
@@ -1234,6 +1258,49 @@ export async function handleBoothApiRequest(req, res) {
         return true;
       }
       sendJson(res, 200, { session: toPublicSessionState(record) });
+      return true;
+    }
+
+    // POST /api/booth/diagnostics/analyze — Local diagnostic analyzer for TEST A/B/C/D motion-quality verification
+    if (req.method === 'POST' && pathname === '/api/booth/diagnostics/analyze') {
+      const ffmpegStatus = await checkFfmpegAvailable();
+      if (!ffmpegStatus.available) {
+        sendJson(res, 503, { error: 'FFmpeg tidak tersedia untuk mode diagnostik.' });
+        return true;
+      }
+      const body = await readJsonBody(req, 120 * 1024 * 1024);
+      if (typeof body.videoBase64 !== 'string' || body.videoBase64.length < 128) {
+        sendJson(res, 400, { error: 'Valid videoBase64 is required.' });
+        return true;
+      }
+      const diagDir = path.join(RUNTIME_DIR, 'diagnostics', `diag-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
+      fs.mkdirSync(diagDir, { recursive: true });
+      try {
+        const mimeStr = String(body.videoMimeType || 'video/webm').toLowerCase();
+        const ext = mimeStr.includes('mp4') ? 'mp4' : 'webm';
+        const srcPath = path.join(diagDir, `source.${ext}`);
+        const mp4Path = path.join(diagDir, 'transcoded.mp4');
+        fs.writeFileSync(srcPath, Buffer.from(stripDataUrlPrefix(body.videoBase64), 'base64'));
+
+        const sourceAnalysis = await analyzeVideoMotionQuality(srcPath);
+        const encodeRes = await encodeRawSessionMp4({
+          inputPath: srcPath,
+          outputPath: mp4Path,
+          mirrored: Boolean(body.mirrored),
+        });
+        const mp4Analysis = await analyzeVideoMotionQuality(mp4Path);
+
+        sendJson(res, 200, {
+          ok: true,
+          source: sourceAnalysis,
+          transcodedMp4: {
+            ...mp4Analysis,
+            encodingMs: encodeRes.encodingMs,
+          },
+        });
+      } finally {
+        fs.rmSync(diagDir, { recursive: true, force: true });
+      }
       return true;
     }
 
