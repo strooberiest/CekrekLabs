@@ -4,6 +4,7 @@ import { SceneRoot } from '../scene/SceneRoot';
 import { WebGLSupportProvider } from '../scene/webglSupport';
 import type { BaseplateTheme } from '../scene/Baseplate';
 import { Navbar } from '../components/Navbar';
+import { FlowStepper } from '../components/FlowStepper';
 import { WebGLFallbackBanner } from '../components/WebGLFallbackBanner';
 import { HomePage } from '../pages/HomePage';
 import { FramesPage } from '../pages/FramesPage';
@@ -69,6 +70,14 @@ const AppShell: React.FC = () => {
   const isViewportLockedRoute =
     location.pathname.startsWith('/booth') || location.pathname.startsWith('/review');
 
+  // FlowStepper tampil di semua halaman alur (termasuk /booth & /review yang
+  // navbar-nya disembunyikan), tapi tidak di /sample-board yang bukan alur.
+  const showFlowStepper =
+    location.pathname === '/' ||
+    ['/frames', '/booth', '/review', '/send-photo', '/thank-you', '/print', '/result'].some(
+      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
+    );
+
   return (
     <div
       ref={setContainerEl}
@@ -78,6 +87,7 @@ const AppShell: React.FC = () => {
     >
       <SceneRoot theme={theme} eventSource={containerEl} />
       {!hideGlobalNavbar && <Navbar />}
+      {showFlowStepper && <FlowStepper />}
       <WebGLFallbackBanner />
       <div className="flex min-h-0 flex-1 flex-col">
         <Routes>
