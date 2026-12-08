@@ -181,6 +181,39 @@
 }
 
 /* Print ONLY the final composed photostrip centered cleanly on a single page */
+/* Fast, seamless GPU-composited multi-column vertical marquee for homepage filter background */
+@keyframes filterColumnUp {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+@keyframes filterColumnDown {
+  0% {
+    transform: translateY(-50%);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+.filter-col-up {
+  animation-name: filterColumnUp;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.filter-col-down {
+  animation-name: filterColumnDown;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
 @media print {
   @page {
     margin: 8mm;

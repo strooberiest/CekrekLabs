@@ -21,6 +21,7 @@ export interface BrickButtonProps {
   onClick?: () => void;
   type?: 'button' | 'submit';
   ariaLabel?: string;
+  testId?: string;
   className?: string;
   icon?: React.ReactNode;
 }
@@ -42,6 +43,7 @@ export const BrickButton: React.FC<BrickButtonProps> = ({
   onClick,
   type = 'button',
   ariaLabel,
+  testId,
   className = '',
   icon,
 }) => {
@@ -78,6 +80,7 @@ export const BrickButton: React.FC<BrickButtonProps> = ({
     <button
       type={type}
       disabled={disabled}
+      data-testid={testId}
       aria-label={ariaLabel ?? label}
       aria-pressed={selectable || selected ? selected : undefined}
       onClick={handleActivate}

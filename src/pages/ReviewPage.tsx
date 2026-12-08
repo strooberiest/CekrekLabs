@@ -44,6 +44,8 @@ import { getFilterById } from '../features/filters/registry';
 import { composeFrameToCanvas } from '../features/export/compositor';
 import { composeDualStrip4RCanvas } from '../features/print/layout4R';
 import { submitSilentPrintJob } from '../features/delivery/boothApi';
+import { stopSessionTimerOnBackend } from '../features/payments/paymentApi';
+import { OVERTIME_PAYMENT_THRESHOLD_SECONDS } from '../features/packages/packages';
 import {
   buildOriginalSessionPhotosPayload,
   createCanvasPreviewJpeg,
@@ -122,6 +124,7 @@ export const ReviewPage: React.FC = () => {
   useIdolManifest();
 
   const sessionId = useSessionStore((s) => s.sessionId);
+  const selectedPackage = useSessionStore((s) => s.selectedPackage);
   const selectedFrameId = useSessionStore((s) => s.selectedFrameId);
   const photos = useSessionStore((s) => s.photos);
   const livePhotos = useSessionStore((s) => s.livePhotos);
@@ -162,6 +165,7 @@ export const ReviewPage: React.FC = () => {
   const undo = useSessionStore((s) => s.undo);
   const redo = useSessionStore((s) => s.redo);
   const setExportResult = useSessionStore((s) => s.setExportResult);
+  const stopSessionTimer = useSessionStore((s) => s.stopSessionTimer);
 
   const frame = useMemo(() => getFrameById(selectedFrameId), [selectedFrameId]);
   const frameSupportsIdol = useMemo(
@@ -194,6 +198,17 @@ export const ReviewPage: React.FC = () => {
   );
 
   const [activeTab, setActiveTab] = useState<EditorTabId>('adjust');
+  const isFilterAllowed = selectedPackage ? selectedPackage.filterEnabled : true;
+  const visibleEditorTabs = useMemo(
+    () => (isFilterAllowed ? EDITOR_TABS : EDITOR_TABS.filter((t) => t.id !== 'filters')),
+    [isFilterAllowed],
+  );
+
+  useEffect(() => {
+    if (!isFilterAllowed && activeTab === 'filters') {
+      setActiveTab('adjust');
+    }
+  }, [activeTab, isFilterAllowed]);
   const [activeSlot, setActiveSlot] = useState<number>(0);
   const [slotDrawerOpen, setSlotDrawerOpen] = useState(false);
   const [slotDrawerMode, setSlotDrawerMode] = useState<'crop' | 'idol'>('crop');
@@ -207,6 +222,45 @@ export const ReviewPage: React.FC = () => {
   const [printing, setPrinting] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const printSubmittingRef = useRef(false);
+
+  // Schedule a single zero-polling timer to lock Print button the instant overtime exceeds threshold (-05:00)
+  const overtimeThresholdSec =
+    selectedPackage?.overtimePaymentThresholdSeconds ?? OVERTIME_PAYMENT_THRESHOLD_SECONDS;
+  const overtimeSettled =
+    selectedPackage?.overtimePaymentStatus === 'paid' ||
+    selectedPackage?.overtimePaymentStatus === 'waived';
+  const overtimeDeadlineMs =
+    selectedPackage && !selectedPackage.timerStoppedAt
+      ? selectedPackage.expiresAt + overtimeThresholdSec * 1000
+      : null;
+  const [overtimeThresholdReached, setOvertimeThresholdReached] = useState<boolean>(() =>
+    Boolean(overtimeDeadlineMs && Date.now() > overtimeDeadlineMs),
+  );
+
+  useEffect(() => {
+    if (!overtimeDeadlineMs || overtimeSettled) {
+      setOvertimeThresholdReached(false);
+      return;
+    }
+    const remainingMs = overtimeDeadlineMs - Date.now();
+    if (remainingMs <= 0) {
+      setOvertimeThresholdReached(true);
+      return;
+    }
+    setOvertimeThresholdReached(false);
+    const t = window.setTimeout(() => {
+      setOvertimeThresholdReached(true);
+    }, remainingMs + 100);
+    return () => window.clearTimeout(t);
+  }, [overtimeDeadlineMs, overtimeSettled]);
+
+  const isOvertimePaymentLocked = Boolean(
+    selectedPackage &&
+      selectedPackage.paymentStatus === 'paid' &&
+      !selectedPackage.timerStoppedAt &&
+      !overtimeSettled &&
+      overtimeThresholdReached,
+  );
   const [inlineGroupId, setInlineGroupId] = useState('');
   const [previewBox, setPreviewBox] = useState<{ w: number; h: number }>({ w: 340, h: 520 });
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 460, h: 540 });
@@ -536,6 +590,7 @@ export const ReviewPage: React.FC = () => {
   };
 
   const handleSelectFilter = (nextId: PhotoFilterId) => {
+    if (!isFilterAllowed) return;
     setComparingBefore(false);
     const entry = getFilterById(nextId);
     const nextInt = nextId === 'normal' ? 0 : entry.defaultIntensity || 100;
@@ -547,6 +602,7 @@ export const ReviewPage: React.FC = () => {
   };
 
   const handleIntensityChange = (nextInt: number) => {
+    if (!isFilterAllowed) return;
     setComparingBefore(false);
     if (filterScope === 'all') {
       applyFilterToAllSlots({ filterId: shownFilterId, intensity: nextInt });
@@ -559,10 +615,10 @@ export const ReviewPage: React.FC = () => {
     frame,
     photos,
     crops,
-    filter,
-    filterIntensity,
+    filter: isFilterAllowed ? filter : ('normal' as PhotoFilterId),
+    filterIntensity: isFilterAllowed ? filterIntensity : 0,
     filterSeed,
-    slotFilters,
+    slotFilters: isFilterAllowed ? slotFilters : {},
     adjustments,
     slotAdjustments,
     stickers,
@@ -571,14 +627,15 @@ export const ReviewPage: React.FC = () => {
   });
 
   const handlePrintPhoto = async () => {
-    // Prevent duplicate print job submission from double-clicks or returning back to /review
-    if (printSubmittingRef.current || printing) return;
+    // Prevent duplicate print job submission or bypassing unpaid overtime fee
+    if (printSubmittingRef.current || printing || isOvertimePaymentLocked) return;
     if (
       printJob.status === 'preparing' ||
       printJob.status === 'queued' ||
       printJob.status === 'printing' ||
       printJob.status === 'completed'
     ) {
+      stopSessionTimer();
       navigate('/send-photo');
       return;
     }
@@ -587,6 +644,15 @@ export const ReviewPage: React.FC = () => {
     setPrinting(true);
     setComposeError(null);
     setPhase('composing');
+
+    // Permanently stop the 15-minute session timer on Print confirmation (printing/encoding/email do not count toward session time)
+    const activePkgForStop = useSessionStore.getState().selectedPackage;
+    stopSessionTimer();
+    void stopSessionTimerOnBackend({
+      orderId: activePkgForStop?.orderId ?? null,
+      paidSessionToken: activePkgForStop?.paidSessionToken ?? null,
+      sessionId,
+    });
 
     try {
       // 1) Render original HD digital photo strip (single strip, native frame resolution)
@@ -630,9 +696,12 @@ export const ReviewPage: React.FC = () => {
       });
 
       // 4) Dispatch silent print job in background (continues running while customer enters email!)
+      const activePkg = useSessionStore.getState().selectedPackage;
       void submitSilentPrintJob({
         sessionId: activeSessionId,
         sessionToken: useSessionStore.getState().sessionToken,
+        paymentOrderId: activePkg?.orderId ?? null,
+        paidSessionToken: activePkg?.paidSessionToken ?? null,
         frameName: frame.name,
         digitalPng,
         printSheet4RPng,
@@ -722,7 +791,7 @@ export const ReviewPage: React.FC = () => {
           </div>
         </div>
 
-        <div data-sticker-keep-selection="true" className="flex items-center gap-2">
+        <div data-sticker-keep-selection="true" className="flex items-center gap-2 pr-[196px] sm:pr-[244px]">
           <BrickButton
             label={comparingBefore ? id.editor.original : id.editor.compare}
             ariaLabel={id.editor.compareAria}
@@ -879,10 +948,10 @@ export const ReviewPage: React.FC = () => {
                 frame={frame}
                 photos={photos}
                 crops={crops}
-                filter={filter}
-                filterIntensity={filterIntensity}
+                filter={isFilterAllowed ? filter : 'normal'}
+                filterIntensity={isFilterAllowed ? filterIntensity : 0}
                 filterSeed={filterSeed}
-                slotFilters={slotFilters}
+                slotFilters={isFilterAllowed ? slotFilters : {}}
                 adjustments={adjustments}
                 slotAdjustments={slotAdjustments}
                 bypassEffects={comparingBefore}
@@ -976,11 +1045,10 @@ export const ReviewPage: React.FC = () => {
                 aria-label={isLivePlaying ? id.editor.livePauseAria : id.editor.livePlayAria}
                 title={isLivePlaying ? id.editor.livePauseTitle : id.editor.livePlayTitle}
                 onClick={() => setPlayingLive((v) => !v)}
-                className={`inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[10px] font-extrabold uppercase tracking-wider transition-colors ${
-                  isLivePlaying
-                    ? 'bg-[#E52420] text-[#FFF9EB] hover:brightness-110'
-                    : 'bg-[#219B20] text-[#FFF9EB] hover:brightness-110'
-                }`}
+                className={`inline-flex h-7 shrink-0 items-center gap-1 px-2.5 text-[10px] font-extrabold uppercase tracking-wider transition-colors ${isLivePlaying
+                  ? 'bg-[#E52420] text-[#FFF9EB] hover:brightness-110'
+                  : 'bg-[#219B20] text-[#FFF9EB] hover:brightness-110'
+                  }`}
               >
                 {isLivePlaying ? (
                   <Pause className="h-3 w-3 fill-current" />
@@ -1455,13 +1523,14 @@ export const ReviewPage: React.FC = () => {
           }}
           className="plastic-grain flex min-h-0 min-w-0 flex-col overflow-hidden text-[#FFF9EB] lg:col-span-7 xl:col-span-6"
         >
-          {/* 4 Brick Tab Navigation Buttons */}
+          {/* Brick Tab Navigation Buttons (3 tabs for BASIC, 4 tabs for PREMIUM) */}
           <div
             role="tablist"
             aria-label={id.editor.tabsAria}
-            className="grid shrink-0 grid-cols-4 gap-2 border-b border-[#FFF9EB]/15 bg-[#054B75] p-3"
+            className={`grid shrink-0 gap-2 border-b border-[#FFF9EB]/15 bg-[#054B75] p-3 ${visibleEditorTabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+              }`}
           >
-            {EDITOR_TABS.map((tab) => {
+            {visibleEditorTabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <BrickButton
@@ -1485,7 +1554,7 @@ export const ReviewPage: React.FC = () => {
           <div
             role="tabpanel"
             aria-label={id.editor.tabPanelAria(
-              EDITOR_TABS.find((t) => t.id === activeTab)?.label ?? activeTab,
+              visibleEditorTabs.find((t) => t.id === activeTab)?.label ?? activeTab,
             )}
             className="min-h-0 flex-1 overflow-y-auto p-4"
           >
@@ -1507,7 +1576,7 @@ export const ReviewPage: React.FC = () => {
               />
             )}
 
-            {activeTab === 'filters' && (
+            {isFilterAllowed && activeTab === 'filters' && (
               <FiltersTab
                 scope={filterScope}
                 activeSlot={safeActiveSlot}
@@ -1563,15 +1632,21 @@ export const ReviewPage: React.FC = () => {
             )}
           </div>
 
-          {/* Sticky Always-Visible Single PRINT PHOTO Brick Button */}
+          {/* Sticky Always-Visible Single PRINT PHOTO Brick Button (locked until overtime fee is paid) */}
           <div className="flex shrink-0 items-center border-t border-[#FFF9EB]/15 bg-[#044369] p-3.5 shadow-[0_-8px_20px_rgba(3,24,42,0.3)]">
             <BrickButton
-              label={printing ? id.editor.preparingPrintCta : id.editor.printPhotoCta}
-              color="green"
+              label={
+                isOvertimePaymentLocked
+                  ? 'Lunasi Biaya Tambahan Rp5.000'
+                  : printing
+                    ? id.editor.preparingPrintCta
+                    : id.editor.printPhotoCta
+              }
+              color={isOvertimePaymentLocked ? 'red' : 'green'}
               studCount={6}
               studRows={2}
               size="md"
-              disabled={printing}
+              disabled={printing || isOvertimePaymentLocked}
               icon={<Printer className="h-5 w-5" />}
               className="w-full"
               onClick={() => void handlePrintPhoto()}

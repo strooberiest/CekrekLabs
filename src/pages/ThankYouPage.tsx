@@ -8,6 +8,10 @@ import {
   pollBoothSession,
   retryPrintAsOperator,
 } from '../features/delivery/boothApi';
+import {
+  clearPendingPaymentOrderStorage,
+  consumePaidSessionOnBackend,
+} from '../features/payments/paymentApi';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import { cancelActiveLiveVideoJob } from '../features/livePhoto/liveVideoJobManager';
 import { useSessionStore } from '../state/session';
@@ -41,9 +45,16 @@ export const ThankYouPage: React.FC = () => {
   const finishAndReturnHome = useCallback(() => {
     if (exitingRef.current) return;
     exitingRef.current = true;
+    const currentPkg = useSessionStore.getState().selectedPackage;
     // Cancel any in-flight HD MP4 encoding job for this customer session
     cancelActiveLiveVideoJob(sessionId);
-    // Mark customer UI closed on backend (does NOT cancel active print/email jobs; retention sweeper cleans later)
+    // Mark paid transaction consumed (single-use!) and close session UI without cancelling active print/email jobs
+    void consumePaidSessionOnBackend({
+      orderId: currentPkg?.orderId ?? null,
+      paidSessionToken: currentPkg?.paidSessionToken ?? null,
+      sessionId,
+    });
+    clearPendingPaymentOrderStorage();
     void notifySessionClosed(sessionId, sessionToken);
     // Wipe all client customer photo/email data so next customer starts completely isolated
     resetSession();

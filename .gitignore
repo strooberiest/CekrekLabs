@@ -3,4 +3,6 @@ dist/
 .booth-runtime/
 .env
 .env.local
+.env.*
+!.env.example
 .DS_Store

@@ -41,6 +41,11 @@ import {
   extractSlotFramesWithFfmpeg,
   probeMediaFile,
 } from './ffmpegService.mjs';
+import {
+  consumePaidOrderForSession,
+  handlePaymentApiRequest,
+  verifyAndBindPaidOrderForBoothSession,
+} from './paymentService.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -489,6 +494,10 @@ export async function handleBoothApiRequest(req, res) {
   const urlObj = new URL(req.url || '/', 'http://localhost');
   const pathname = urlObj.pathname;
 
+  if (pathname.startsWith('/api/payments') || pathname === '/api/webhooks/fintar') {
+    return handlePaymentApiRequest(req, res);
+  }
+
   if (!pathname.startsWith('/api/booth')) {
     return false;
   }
@@ -540,6 +549,32 @@ export async function handleBoothApiRequest(req, res) {
 
       if (typeof body.digitalPng !== 'string' || typeof body.printSheet4RPng !== 'string') {
         sendJson(res, 400, { error: 'Both digitalPng and printSheet4RPng are required.' });
+        return true;
+      }
+
+      // Enforce verified single-use Fintar QRIS paid session when PAYMENT_ENABLED=true
+      const paymentOrderId =
+        body.paymentOrderId ||
+        req.headers?.['x-payment-order-id'] ||
+        req.headers?.['X-Payment-Order-Id'] ||
+        null;
+      const paidSessionToken =
+        body.paidSessionToken ||
+        req.headers?.['x-payment-session-token'] ||
+        req.headers?.['X-Payment-Session-Token'] ||
+        null;
+      const paymentCheck = verifyAndBindPaidOrderForBoothSession({
+        orderId: Array.isArray(paymentOrderId) ? paymentOrderId[0] : paymentOrderId,
+        paidSessionToken: Array.isArray(paidSessionToken) ? paidSessionToken[0] : paidSessionToken,
+        boothSessionId: sessionId,
+      });
+      if (!paymentCheck.ok) {
+        sendJson(res, paymentCheck.statusCode || 402, {
+          error: paymentCheck.error || 'Pembayaran QRIS belum terverifikasi.',
+          ...(paymentCheck.code ? { code: paymentCheck.code } : {}),
+          ...(paymentCheck.overtimeFee ? { overtimeFee: paymentCheck.overtimeFee } : {}),
+          ...(paymentCheck.overtimeSeconds ? { overtimeSeconds: paymentCheck.overtimeSeconds } : {}),
+        });
         return true;
       }
 
@@ -1304,7 +1339,7 @@ export async function handleBoothApiRequest(req, res) {
       return true;
     }
 
-    // POST /api/booth/session/:id/close — Mark customer UI finished (never cancels active print/email)
+    // POST /api/booth/session/:id/close — Mark customer UI finished & consume single-use payment (never cancels active print/email!)
     const sessionCloseMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/close$/.exec(pathname);
     if (req.method === 'POST' && sessionCloseMatch) {
       const sessionId = sanitizeSessionId(sessionCloseMatch[1]);
@@ -1313,6 +1348,7 @@ export async function handleBoothApiRequest(req, res) {
         record.customerClosed = true;
         record.customerClosedAt = Date.now();
         persistSession(record);
+        consumePaidOrderForSession({ boothSessionId: sessionId });
       }
       sendJson(res, 200, { ok: true });
       return true;

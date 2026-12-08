@@ -139,25 +139,6 @@ export const id = {
     categoriesAndSub: 'Kategori & Subkategori',
   },
 
-  flowStepper: {
-    aria: 'Alur photobox: 5 langkah',
-    stepOf: (current: number, total: number) =>
-      current === 0
-        ? `Belum mulai · ${total} langkah`
-        : `Langkah ${current} dari ${total}`,
-    currentStep: (label: string) => `Langkah saat ini: ${label}`,
-    completedStep: (label: string) => `Selesai: ${label} · ketuk untuk kembali`,
-    nextStep: (label: string) => `Berikutnya: ${label}`,
-    upcomingStep: (label: string) => `Belum sampai: ${label}`,
-    steps: [
-      { label: 'Pilih Bingkai', short: 'Bingkai' },
-      { label: 'Foto Booth', short: 'Foto' },
-      { label: 'Edit Foto', short: 'Edit' },
-      { label: 'Kirim Foto', short: 'Kirim' },
-      { label: 'Selesai', short: 'Selesai' },
-    ],
-  },
-
   home: {
     badge: 'Photobox Online · 100% Gratis & Lokal',
     heroTitle: 'Abadikan Momenmu!',

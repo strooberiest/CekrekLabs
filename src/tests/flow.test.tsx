@@ -82,7 +82,7 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     useIdolStore.getState().setManifest(TEST_MANIFEST);
   });
 
-  it('renders dynamic CekrekLabs copyright footer across all routes and routes Homepage MULAI FOTO directly to /frames (no /mode)', () => {
+  it('renders 50/50 package split homepage without old navbar/stepper, keeps copyright footer across routes, and routes MULAI Tanpa Filter to /payment before starting 15-min timer', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
 
@@ -90,10 +90,16 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(screen.getByTestId('app-copyright').textContent).toBe(
       `© ${currentYear} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
     );
+    expect(screen.queryByTestId('flow-stepper')).not.toBeInTheDocument();
+    expect(screen.getByTestId('start-basic-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('start-premium-btn')).toBeInTheDocument();
 
-    const startBtn = screen.getByRole('button', { name: /mulai foto/i });
-    fireEvent.click(startBtn);
-    expect(window.location.pathname).toBe('/frames');
+    fireEvent.click(screen.getByTestId('start-basic-btn'));
+    expect(window.location.pathname).toBe('/payment');
+    // Session timer & selectedPackage MUST NOT start before verified QRIS payment succeeds
+    expect(useSessionStore.getState().selectedPackage).toBeNull();
+    expect(screen.queryByTestId('session-timer-badge')).not.toBeInTheDocument();
+    expect(screen.getByTestId('payment-page')).toBeInTheDocument();
     expect(screen.getByTestId('app-copyright').textContent).toBe(
       `© ${currentYear} Chalisa Riani Putri — CekrekLabs. All rights reserved.`,
     );

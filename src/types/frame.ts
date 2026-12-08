@@ -115,6 +115,48 @@ export interface TextOverlay {
 export type TimerSeconds = 3 | 5 | 10;
 export type CaptureMode = 'auto' | 'manual';
 
+export type PackageId = 'BASIC' | 'PREMIUM';
+export type PaymentMethod = 'none' | 'qris';
+export type PaymentStatus = 'not_required' | 'unpaid' | 'pending' | 'paid';
+export type OvertimePaymentStatus = 'none' | 'required' | 'pending' | 'paid' | 'waived';
+
+export interface PhotoPackageSpec {
+  id: PackageId;
+  name: string;
+  title: string;
+  price: number;
+  durationSeconds: number;
+  filterEnabled: boolean;
+  caption: string;
+}
+
+export interface SessionPackageState {
+  packageId: PackageId;
+  price: number;
+  durationSeconds: number;
+  filterEnabled: boolean;
+  selectedAt: number;
+  expiresAt: number;
+  /** Timestamp when session timer was permanently stopped (e.g. Print confirmed) */
+  timerStoppedAt?: number | null;
+  /** Overtime billing state (Rp5.000 single charge after > 5 min overtime / > 15 min total) */
+  overtimePaymentStatus?: OvertimePaymentStatus;
+  overtimeOrderId?: string | null;
+  overtimeFee?: number;
+  overtimeWarningSeconds?: number;
+  overtimePaymentThresholdSeconds?: number;
+  /** Fintar Direct API verified payment binding (1 payment = 1 session) */
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentReference: string | null;
+  orderId?: string | null;
+  externalId?: string | null;
+  paidSessionToken?: string | null;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
+}
+
 export type SessionPhase =
   | 'home'
   | 'browsing'

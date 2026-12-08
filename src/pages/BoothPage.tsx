@@ -1149,8 +1149,8 @@ export const BoothPage: React.FC = () => {
           }}
           className="plastic-grain flex min-h-[340px] min-w-0 flex-col items-center gap-3 p-3.5 text-[#FFF9EB] lg:min-h-0"
         >
-          {/* Simple Progress Indicator */}
-          <div className="flex w-full shrink-0 flex-col gap-1">
+          {/* Simple Progress Indicator (pt clears large fixed top-right LEGO session timer brick cleanly) */}
+          <div className="flex w-full shrink-0 flex-col gap-1 lg:pt-[76px]">
             <div className="flex w-full items-center justify-between gap-2">
               <span
                 data-testid="booth-photo-progress"

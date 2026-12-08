@@ -130,7 +130,7 @@ export const FramesPage: React.FC = () => {
   };
 
   return (
-    <BaseplateBoard className="gap-8 lg:gap-10">
+    <BaseplateBoard className="gap-5 lg:gap-6">
       {/* COMPACT HEADER BAR: Back + Dynamic Breadcrumb + Dynamic Title & Count */}
       <div className="flex flex-wrap items-center gap-6">
         <BrickButton
@@ -234,7 +234,7 @@ export const FramesPage: React.FC = () => {
       </section>
 
       {/* MAIN SPLIT: ~72% Natural-Flow Frame Catalogue + ~28% Compact Sticky Preview Panel */}
-      <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,72fr)_minmax(270px,28fr)] lg:gap-10">
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,72fr)_minmax(270px,28fr)] lg:gap-8">
         {/* LEFT (~72%): Natural full-height catalogue */}
         <div className="min-w-0">
           {filteredFrames.length === 0 ? (
@@ -263,7 +263,7 @@ export const FramesPage: React.FC = () => {
               />
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
               {filteredFrames.map((frame) => (
                 <FrameCard
                   key={frame.id}
@@ -285,7 +285,7 @@ export const FramesPage: React.FC = () => {
         </div>
 
         {/* RIGHT (~28%): Compact Sticky Preview Panel */}
-        <aside aria-label={id.frames.selectedDetailsAria} className="hidden lg:sticky lg:top-28 lg:block">
+        <aside aria-label={id.frames.selectedDetailsAria} className="hidden lg:sticky lg:top-24 lg:block">
           <div
             style={{
               backgroundColor: '#066296',

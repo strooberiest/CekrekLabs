@@ -18,7 +18,7 @@ export const BaseplateBoard: React.FC<BaseplateBoardProps> = ({
   const mw = maxWidth === '5xl' ? 'max-w-5xl' : 'max-w-6xl';
   return (
     <main
-      className={`relative z-10 mx-auto flex ${mw} flex-col gap-10 px-5 pb-24 pt-8 sm:px-8 sm:pt-10 lg:gap-12 ${className}`}
+      className={`relative z-10 mx-auto flex ${mw} flex-col gap-7 px-5 pb-20 pt-4 sm:px-8 sm:pt-5 lg:gap-8 ${className}`}
     >
       {children}
     </main>

@@ -4,9 +4,11 @@ import { SceneRoot } from '../scene/SceneRoot';
 import { WebGLSupportProvider } from '../scene/webglSupport';
 import type { BaseplateTheme } from '../scene/Baseplate';
 import { Navbar } from '../components/Navbar';
-import { FlowStepper } from '../components/FlowStepper';
+import { PaidSessionGuard } from '../components/PaidSessionGuard';
+import { SessionTimerBadge } from '../components/SessionTimerBadge';
 import { WebGLFallbackBanner } from '../components/WebGLFallbackBanner';
 import { HomePage } from '../pages/HomePage';
+import { PaymentPage } from '../pages/PaymentPage';
 import { FramesPage } from '../pages/FramesPage';
 import { BoothPage } from '../pages/BoothPage';
 import { ReviewPage } from '../pages/ReviewPage';
@@ -62,21 +64,17 @@ const AppShell: React.FC = () => {
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const theme = getBaseplateThemeForPath();
   const hideGlobalNavbar =
+    location.pathname === '/' ||
+    location.pathname.startsWith('/payment') ||
     location.pathname.startsWith('/booth') ||
     location.pathname.startsWith('/review') ||
     location.pathname.startsWith('/send-photo') ||
     location.pathname.startsWith('/thank-you');
 
   const isViewportLockedRoute =
-    location.pathname.startsWith('/booth') || location.pathname.startsWith('/review');
-
-  // FlowStepper tampil di semua halaman alur (termasuk /booth & /review yang
-  // navbar-nya disembunyikan), tapi tidak di /sample-board yang bukan alur.
-  const showFlowStepper =
     location.pathname === '/' ||
-    ['/frames', '/booth', '/review', '/send-photo', '/thank-you', '/print', '/result'].some(
-      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
-    );
+    location.pathname.startsWith('/booth') ||
+    location.pathname.startsWith('/review');
 
   return (
     <div
@@ -87,20 +85,56 @@ const AppShell: React.FC = () => {
     >
       <SceneRoot theme={theme} eventSource={containerEl} />
       {!hideGlobalNavbar && <Navbar />}
-      {showFlowStepper && <FlowStepper />}
+      <SessionTimerBadge />
       <WebGLFallbackBanner />
       <div className="flex min-h-0 flex-1 flex-col">
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/payment" element={<PaymentPage />} />
           <Route path="/mode" element={<Navigate to="/frames" replace />} />
           <Route path="/idols" element={<Navigate to="/frames" replace />} />
           <Route path="/idols/:groupId" element={<Navigate to="/frames" replace />} />
           <Route path="/idols/poses" element={<Navigate to="/frames" replace />} />
-          <Route path="/frames" element={<FramesPage />} />
-          <Route path="/booth" element={<BoothPage />} />
-          <Route path="/review" element={<ReviewPage />} />
-          <Route path="/send-photo" element={<SendPhotoPage />} />
-          <Route path="/thank-you" element={<ThankYouPage />} />
+          <Route
+            path="/frames"
+            element={
+              <PaidSessionGuard>
+                <FramesPage />
+              </PaidSessionGuard>
+            }
+          />
+          <Route
+            path="/booth"
+            element={
+              <PaidSessionGuard>
+                <BoothPage />
+              </PaidSessionGuard>
+            }
+          />
+          <Route
+            path="/review"
+            element={
+              <PaidSessionGuard>
+                <ReviewPage />
+              </PaidSessionGuard>
+            }
+          />
+          <Route
+            path="/send-photo"
+            element={
+              <PaidSessionGuard>
+                <SendPhotoPage />
+              </PaidSessionGuard>
+            }
+          />
+          <Route
+            path="/thank-you"
+            element={
+              <PaidSessionGuard>
+                <ThankYouPage />
+              </PaidSessionGuard>
+            }
+          />
           <Route path="/print" element={<Navigate to="/send-photo" replace />} />
           <Route path="/result" element={<Navigate to="/thank-you" replace />} />
           <Route path="/sample-board" element={<SampleBoardPage />} />
@@ -109,7 +143,7 @@ const AppShell: React.FC = () => {
       </div>
       <footer
         aria-label="Hak cipta CekrekLabs"
-        className="relative z-10 w-full shrink-0 px-4 py-2 text-center text-xs font-medium tracking-wide text-[#E6F4FF]/85"
+        className="relative z-10 flex w-full shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-[#051F33]/80 px-4 py-1.5 text-center text-xs font-medium tracking-wide text-[#E6F4FF]/85"
       >
         <p data-testid="app-copyright">{id.meta.copyright()}</p>
       </footer>

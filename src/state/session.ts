@@ -19,12 +19,18 @@ import {
   type LiveVideoJobState,
   type SlotLivePhoto,
 } from '../features/livePhoto/types';
+import {
+  createSessionPackageState,
+  getPackageSpec,
+} from '../features/packages/packages';
 import type {
   CapturedPhoto,
   CaptureMode,
   CropTransform,
+  PackageId,
   PhotoAdjustments,
   PhotoFilterId,
+  SessionPackageState,
   SessionPhase,
   SlotFilterConfig,
   StickerOverlay,
@@ -34,6 +40,88 @@ import type {
 
 const FAVORITES_KEY = 'cekreklabs:favorites:v1';
 const PREFS_KEY = 'cekreklabs:prefs:v2';
+const ACTIVE_SESSION_STORAGE_KEY = 'cekreklabs:active-session:v1';
+
+interface PersistedActiveSession {
+  sessionId: string;
+  pendingPackageId?: PackageId | null;
+  selectedPackage: SessionPackageState | null;
+}
+
+function loadActiveSession(): PersistedActiveSession | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedActiveSession>;
+    if (!parsed || typeof parsed.sessionId !== 'string' || !parsed.sessionId.trim()) {
+      return null;
+    }
+    const pendingPackageId =
+      parsed.pendingPackageId === 'BASIC' || parsed.pendingPackageId === 'PREMIUM'
+        ? parsed.pendingPackageId
+        : null;
+    const pkg = parsed.selectedPackage;
+    if (
+      pkg &&
+      (pkg.packageId === 'BASIC' || pkg.packageId === 'PREMIUM') &&
+      typeof pkg.selectedAt === 'number' &&
+      typeof pkg.expiresAt === 'number'
+    ) {
+      const spec = getPackageSpec(pkg.packageId);
+      return {
+        sessionId: parsed.sessionId,
+        pendingPackageId,
+        selectedPackage: {
+          packageId: spec.id,
+          price: typeof pkg.price === 'number' && pkg.price > 0 ? pkg.price : spec.price,
+          durationSeconds:
+            typeof pkg.durationSeconds === 'number' && pkg.durationSeconds > 0
+              ? pkg.durationSeconds
+              : spec.durationSeconds,
+          filterEnabled: spec.filterEnabled,
+          selectedAt: pkg.selectedAt,
+          expiresAt: pkg.expiresAt,
+          timerStoppedAt: typeof pkg.timerStoppedAt === 'number' ? pkg.timerStoppedAt : null,
+          paymentMethod: pkg.paymentMethod === 'qris' ? 'qris' : 'none',
+          paymentStatus: pkg.paymentStatus ?? 'not_required',
+          paymentReference: typeof pkg.paymentReference === 'string' ? pkg.paymentReference : null,
+          orderId: typeof pkg.orderId === 'string' ? pkg.orderId : null,
+          externalId: typeof pkg.externalId === 'string' ? pkg.externalId : null,
+          paidSessionToken: typeof pkg.paidSessionToken === 'string' ? pkg.paidSessionToken : null,
+          customerName: typeof pkg.customerName === 'string' ? pkg.customerName : null,
+          customerEmail: typeof pkg.customerEmail === 'string' ? pkg.customerEmail : null,
+          customerPhone: typeof pkg.customerPhone === 'string' ? pkg.customerPhone : null,
+        },
+      };
+    }
+    return {
+      sessionId: parsed.sessionId,
+      pendingPackageId,
+      selectedPackage: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveSession(data: PersistedActiveSession): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearPersistedActiveSession(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface EditorSnapshot {
   selectedFrameId: string | null;
@@ -102,9 +190,28 @@ function savePrefs(prefs: { soundEnabled: boolean; reducedMotion: boolean }): vo
   }
 }
 
+export interface ActivatePaidSessionPayload {
+  sessionId: string;
+  packageId: PackageId;
+  price: number;
+  durationSeconds: number;
+  filterEnabled: boolean;
+  orderId: string;
+  externalId: string;
+  fintarTransactionId: string;
+  paidSessionToken: string;
+  sessionStartedAt: number;
+  sessionExpiresAt: number;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  customerPhone?: string | null;
+}
+
 export interface SessionState {
   sessionId: string;
   sessionToken: string | null;
+  pendingPackageId: PackageId | null;
+  selectedPackage: SessionPackageState | null;
   phase: SessionPhase;
   selectedFrameId: string | null;
   photos: Record<number, CapturedPhoto>;
@@ -148,6 +255,26 @@ export interface SessionState {
   liveVideoJob: LiveVideoJobState;
 
   // Actions
+  setPendingPackage: (packageId: PackageId | null) => void;
+  activatePaidSession: (payload: ActivatePaidSessionPayload) => SessionPackageState;
+  stopSessionTimer: (stoppedAt?: number) => void;
+  setOvertimePaymentState: (payload: {
+    overtimePaymentStatus: SessionPackageState['overtimePaymentStatus'];
+    overtimeOrderId?: string | null;
+    overtimeFee?: number;
+  }) => void;
+  syncSessionTimerFromBackend: (timing: {
+    sessionStartedAt: number;
+    sessionExpiresAt: number;
+    timerStoppedAt?: number | null;
+    overtimePaymentStatus?: SessionPackageState['overtimePaymentStatus'];
+    overtimeOrderId?: string | null;
+    overtimeFee?: number;
+    overtimeWarningSeconds?: number;
+    overtimePaymentThresholdSeconds?: number;
+  }) => void;
+  selectPackage: (packageId: PackageId) => SessionPackageState;
+  clearSelectedPackage: () => void;
   setPhase: (phase: SessionPhase) => void;
   setSessionToken: (token: string | null) => void;
   setPrintJob: (partial: Partial<PrintJobState>) => void;
@@ -211,6 +338,7 @@ export interface SessionState {
 }
 
 const initialPrefs = loadPrefs();
+const initialActiveSession = loadActiveSession();
 
 function createSnapshot(state: SessionState): EditorSnapshot {
   return {
@@ -255,8 +383,10 @@ function adaptStickersToNewFrame(
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
-  sessionId: generateUniqueSessionId(),
+  sessionId: initialActiveSession?.sessionId ?? generateUniqueSessionId(),
   sessionToken: null,
+  pendingPackageId: initialActiveSession?.pendingPackageId ?? null,
+  selectedPackage: initialActiveSession?.selectedPackage ?? null,
   phase: 'home',
   selectedFrameId: null,
   photos: {},
@@ -296,6 +426,194 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   printJob: { ...INITIAL_PRINT_JOB },
   emailJob: { ...INITIAL_EMAIL_JOB },
   liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
+
+  setPendingPackage: (pendingPackageId) => {
+    const prev = get();
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId,
+      selectedPackage: prev.selectedPackage,
+    });
+    set({ pendingPackageId });
+  },
+
+  activatePaidSession: (payload) => {
+    const pkg: SessionPackageState = {
+      packageId: payload.packageId,
+      price: payload.price,
+      durationSeconds: payload.durationSeconds,
+      filterEnabled: payload.filterEnabled,
+      selectedAt: payload.sessionStartedAt,
+      expiresAt: payload.sessionExpiresAt,
+      timerStoppedAt: null,
+      paymentMethod: 'qris',
+      paymentStatus: 'paid',
+      paymentReference: payload.fintarTransactionId,
+      orderId: payload.orderId,
+      externalId: payload.externalId,
+      paidSessionToken: payload.paidSessionToken,
+      customerName: payload.customerName ?? null,
+      customerEmail: payload.customerEmail ?? null,
+      customerPhone: payload.customerPhone ?? null,
+    };
+    saveActiveSession({
+      sessionId: payload.sessionId,
+      pendingPackageId: null,
+      selectedPackage: pkg,
+    });
+    set((prev) => ({
+      sessionId: payload.sessionId,
+      sessionToken: null,
+      pendingPackageId: null,
+      selectedPackage: pkg,
+      emailJob:
+        payload.customerEmail && !prev.emailJob.recipient
+          ? { ...prev.emailJob, recipient: payload.customerEmail }
+          : prev.emailJob,
+      ...(pkg.filterEnabled
+        ? {}
+        : {
+            filter: 'normal',
+            filterIntensity: 0,
+            slotFilters: {},
+          }),
+    }));
+    return pkg;
+  },
+
+  stopSessionTimer: (stoppedAt = Date.now()) => {
+    const prev = get();
+    if (!prev.selectedPackage || prev.selectedPackage.timerStoppedAt) return;
+    const updated: SessionPackageState = {
+      ...prev.selectedPackage,
+      timerStoppedAt: stoppedAt,
+    };
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId: prev.pendingPackageId,
+      selectedPackage: updated,
+    });
+    set({ selectedPackage: updated });
+  },
+
+  setOvertimePaymentState: ({ overtimePaymentStatus, overtimeOrderId, overtimeFee }) => {
+    const prev = get();
+    if (!prev.selectedPackage) return;
+    const updated: SessionPackageState = {
+      ...prev.selectedPackage,
+      overtimePaymentStatus: overtimePaymentStatus ?? prev.selectedPackage.overtimePaymentStatus,
+      overtimeOrderId:
+        overtimeOrderId !== undefined ? overtimeOrderId : prev.selectedPackage.overtimeOrderId,
+      overtimeFee: overtimeFee ?? prev.selectedPackage.overtimeFee,
+    };
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId: prev.pendingPackageId,
+      selectedPackage: updated,
+    });
+    set({ selectedPackage: updated });
+  },
+
+  syncSessionTimerFromBackend: ({
+    sessionStartedAt,
+    sessionExpiresAt,
+    timerStoppedAt,
+    overtimePaymentStatus,
+    overtimeOrderId,
+    overtimeFee,
+    overtimeWarningSeconds,
+    overtimePaymentThresholdSeconds,
+  }) => {
+    const prev = get();
+    if (!prev.selectedPackage) return;
+    const nextStarted =
+      typeof sessionStartedAt === 'number' && sessionStartedAt > 0
+        ? sessionStartedAt
+        : prev.selectedPackage.selectedAt;
+    const nextExpires =
+      typeof sessionExpiresAt === 'number' && sessionExpiresAt > 0
+        ? sessionExpiresAt
+        : prev.selectedPackage.expiresAt;
+    const nextStopped =
+      typeof timerStoppedAt === 'number'
+        ? timerStoppedAt
+        : (prev.selectedPackage.timerStoppedAt ?? null);
+    const nextOvertimeStatus =
+      overtimePaymentStatus ?? prev.selectedPackage.overtimePaymentStatus ?? 'none';
+    const nextOvertimeOrderId =
+      overtimeOrderId !== undefined
+        ? overtimeOrderId
+        : (prev.selectedPackage.overtimeOrderId ?? null);
+    const nextOvertimeFee = overtimeFee ?? prev.selectedPackage.overtimeFee;
+    const nextWarningSec =
+      overtimeWarningSeconds ?? prev.selectedPackage.overtimeWarningSeconds;
+    const nextThresholdSec =
+      overtimePaymentThresholdSeconds ?? prev.selectedPackage.overtimePaymentThresholdSeconds;
+
+    if (
+      nextStarted === prev.selectedPackage.selectedAt &&
+      nextExpires === prev.selectedPackage.expiresAt &&
+      nextStopped === (prev.selectedPackage.timerStoppedAt ?? null) &&
+      nextOvertimeStatus === (prev.selectedPackage.overtimePaymentStatus ?? 'none') &&
+      nextOvertimeOrderId === (prev.selectedPackage.overtimeOrderId ?? null) &&
+      nextOvertimeFee === prev.selectedPackage.overtimeFee &&
+      nextWarningSec === prev.selectedPackage.overtimeWarningSeconds &&
+      nextThresholdSec === prev.selectedPackage.overtimePaymentThresholdSeconds
+    ) {
+      return;
+    }
+    const updated: SessionPackageState = {
+      ...prev.selectedPackage,
+      selectedAt: nextStarted,
+      expiresAt: nextExpires,
+      timerStoppedAt: nextStopped,
+      overtimePaymentStatus: nextOvertimeStatus,
+      overtimeOrderId: nextOvertimeOrderId,
+      overtimeFee: nextOvertimeFee,
+      overtimeWarningSeconds: nextWarningSec,
+      overtimePaymentThresholdSeconds: nextThresholdSec,
+    };
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId: prev.pendingPackageId,
+      selectedPackage: updated,
+    });
+    set({ selectedPackage: updated });
+  },
+
+  selectPackage: (packageId) => {
+    const prev = get();
+    const pkg = createSessionPackageState(packageId);
+    const nextSessionId = prev.sessionId || generateUniqueSessionId();
+    saveActiveSession({
+      sessionId: nextSessionId,
+      pendingPackageId: null,
+      selectedPackage: pkg,
+    });
+    set({
+      sessionId: nextSessionId,
+      pendingPackageId: null,
+      selectedPackage: pkg,
+      ...(pkg.filterEnabled
+        ? {}
+        : {
+          filter: 'normal',
+          filterIntensity: 0,
+          slotFilters: {},
+        }),
+    });
+    return pkg;
+  },
+
+  clearSelectedPackage: () => {
+    const prev = get();
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId: null,
+      selectedPackage: null,
+    });
+    set({ selectedPackage: null, pendingPackageId: null });
+  },
 
   setPhase: (phase) => set({ phase }),
   setSessionToken: (sessionToken) => set({ sessionToken }),
@@ -386,11 +704,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         state.emailJob.status === 'sent'
           ? state.emailJob
           : {
-              ...state.emailJob,
-              status: 'skipped',
-              error: null,
-              updatedAt: Date.now(),
-            },
+            ...state.emailJob,
+            status: 'skipped',
+            error: null,
+            updatedAt: Date.now(),
+          },
     })),
 
   selectFrame: (frameId) => {
@@ -406,8 +724,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     for (const snap of [...prev.undoStack, ...prev.redoStack]) {
       revokeLivePhotosMapUrls(snap.livePhotos);
     }
+    // Keep paid unlocked sessionId intact for the first frame selection before printing;
+    // only mint a new sessionId if a prior print job was already dispatched.
+    const keepPaidSessionId =
+      Boolean(prev.selectedPackage?.paidSessionToken) &&
+      prev.printJob.status === 'idle' &&
+      !prev.sessionToken;
+    const nextSessionId = keepPaidSessionId ? prev.sessionId : generateUniqueSessionId();
+    if (prev.selectedPackage || prev.pendingPackageId) {
+      saveActiveSession({
+        sessionId: nextSessionId,
+        pendingPackageId: prev.pendingPackageId,
+        selectedPackage: prev.selectedPackage,
+      });
+    }
     set({
-      sessionId: generateUniqueSessionId(),
+      sessionId: nextSessionId,
       sessionToken: null,
       selectedFrameId: frameId,
       phase: frameId ? 'frameSelected' : 'browsing',
@@ -507,6 +839,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setFilter: (filter) => {
     const state = get();
+    if (state.selectedPackage?.filterEnabled === false) {
+      set({ filter: 'normal', filterIntensity: 0, slotFilters: {} });
+      return;
+    }
     const snap = createSnapshot(state);
     const entry = getFilterById(filter);
     const nextIntensity = filter === 'normal' ? 0 : entry.defaultIntensity || 100;
@@ -519,12 +855,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setFilterIntensity: (intensity) => {
+    const state = get();
+    if (state.selectedPackage?.filterEnabled === false) {
+      set({ filter: 'normal', filterIntensity: 0 });
+      return;
+    }
     const clamped = Math.min(100, Math.max(0, Math.round(intensity)));
     set({ filterIntensity: clamped });
   },
 
   setSlotFilter: (slotIndex, partial) => {
     const state = get();
+    if (state.selectedPackage?.filterEnabled === false) {
+      set({ filter: 'normal', filterIntensity: 0, slotFilters: {} });
+      return;
+    }
     const snap = createSnapshot(state);
     const existing = state.slotFilters[slotIndex] ?? {
       filterId: state.filter,
@@ -559,6 +904,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   applyFilterToAllSlots: (config) => {
     const state = get();
+    if (state.selectedPackage?.filterEnabled === false) {
+      set({ filter: 'normal', filterIntensity: 0, slotFilters: {} });
+      return;
+    }
     const snap = createSnapshot(state);
     const filterId = config?.filterId ?? state.filter;
     const entry = getFilterById(filterId);
@@ -1025,9 +1374,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     for (const snap of [...prev.undoStack, ...prev.redoStack]) {
       revokeLivePhotosMapUrls(snap.livePhotos);
     }
+    clearPersistedActiveSession();
     set({
       sessionId: generateUniqueSessionId(),
       sessionToken: null,
+      pendingPackageId: null,
+      selectedPackage: null,
       phase: 'home',
       selectedFrameId: null,
       photos: {},

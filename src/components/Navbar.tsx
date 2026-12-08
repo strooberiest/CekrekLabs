@@ -111,7 +111,7 @@ export const Navbar: React.FC = () => {
     >
       <nav
         aria-label={id.navbar.ariaPrimary}
-        className="pointer-events-auto mx-auto flex max-w-6xl items-center justify-center"
+        className="pointer-events-auto mx-auto flex max-w-6xl items-center justify-center pr-[196px] sm:pr-[240px] 2xl:pr-0"
       >
         {/* Desktop: 4 Centered Chunky 2×4 Bricks — CEKREKLABS, BINGKAI, CARA PAKAI, KATEGORI */}
         <div className="mx-auto hidden w-full max-w-4xl grid-cols-4 gap-5 md:grid lg:gap-6">

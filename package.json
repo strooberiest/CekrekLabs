@@ -19,6 +19,9 @@
     "idols:sync": "python3 scripts/generate_idol_manifest.py",
     "stickers:import": "python3 scripts/import_stickers.py",
     "booth:service": "node server/boothService.mjs",
+    "payment:webhook": "node server/webhookPublicServer.mjs",
+    "payment:tunnel": "node scripts/start-webhook-tunnel.mjs",
+    "payment:test": "node scripts/test-fintar-sandbox.mjs",
     "email:test": "node scripts/test-email.mjs"
   },
   "dependencies": {
@@ -27,6 +30,7 @@
     "lucide-react": "^0.468.0",
     "motion": "^11.15.0",
     "nodemailer": "^10.6.2",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
@@ -38,6 +42,7 @@
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@types/three": "^0.170.0",

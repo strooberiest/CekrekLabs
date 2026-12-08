@@ -29,6 +29,8 @@ function buildAuthHeaders(sessionToken?: string | null): Record<string, string> 
 export interface SubmitPrintPayload {
   sessionId: string;
   sessionToken?: string | null;
+  paymentOrderId?: string | null;
+  paidSessionToken?: string | null;
   frameName: string;
   digitalPng: string;
   printSheet4RPng: string;
@@ -45,11 +47,20 @@ export interface SubmitPrintResponse {
 export async function submitSilentPrintJob(
   payload: SubmitPrintPayload,
 ): Promise<SubmitPrintResponse> {
+  const headers = buildAuthHeaders(payload.sessionToken);
+  if (payload.paymentOrderId) {
+    headers['X-Payment-Order-Id'] = payload.paymentOrderId;
+  }
+  if (payload.paidSessionToken) {
+    headers['X-Payment-Session-Token'] = payload.paidSessionToken;
+  }
   const res = await fetch('/api/booth/print', {
     method: 'POST',
-    headers: buildAuthHeaders(payload.sessionToken),
+    headers,
     body: JSON.stringify({
       sessionId: payload.sessionId,
+      paymentOrderId: payload.paymentOrderId ?? null,
+      paidSessionToken: payload.paidSessionToken ?? null,
       frameName: payload.frameName,
       digitalPng: payload.digitalPng,
       printSheet4RPng: payload.printSheet4RPng,
