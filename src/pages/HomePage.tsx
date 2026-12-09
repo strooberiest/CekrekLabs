@@ -387,6 +387,10 @@ export const HomePage: React.FC = () => {
           </span>
           <span aria-hidden="true" className="text-[#FFCC13]">•</span>
           <span>Biaya tambahan wajib dilunasi sebelum mencetak foto.</span>
+          <span aria-hidden="true" className="text-[#FFCC13]">•</span>
+          <span className="text-[#CBE6FA]">
+            Semua jepretan (termasuk foto ulang) disimpan di galeri pribadi QR selama 7 hari lalu dihapus otomatis.
+          </span>
         </div>
       </div>
     </main>

@@ -2,7 +2,7 @@
   "name": "cekreklabs",
   "private": true,
   "version": "0.1.0",
-  "description": "CekrekLabs — Abadikan Momenmu! Photobox interaktif bertema balok LEGO dengan Live Photo HD MP4, Snap With Your Idol, 74 filter, cetak otomatis Epson L3110, dan kirim email Google SMTP.",
+  "description": "CekrekLabs — Abadikan Momenmu! Photobox interaktif bertema balok LEGO dengan Live Photo HD MP4, Snap With Your Idol, 74 filter, cetak otomatis Epson L3110, pembayaran QRIS Fintar, dan Galeri QR Pribadi 7 hari.",
   "author": "Chalisa Riani Putri",
   "type": "module",
   "scripts": {
@@ -22,14 +22,14 @@
     "payment:webhook": "node server/webhookPublicServer.mjs",
     "payment:tunnel": "node scripts/start-webhook-tunnel.mjs",
     "payment:test": "node scripts/test-fintar-sandbox.mjs",
-    "email:test": "node scripts/test-email.mjs"
+    "gallery:server": "node -e \"import('./server/galleryPublicServer.mjs').then(m => m.createPublicGalleryServer().listen(Number(process.env.GALLERY_SERVER_PORT || 4177), '127.0.0.1', () => console.log('Gallery server ready')))\"",
+    "gallery:tunnel": "node scripts/start-gallery-tunnel.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^9.117.3",
     "@react-three/fiber": "^8.17.10",
     "lucide-react": "^0.468.0",
     "motion": "^11.15.0",
-    "nodemailer": "^10.6.2",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -71,7 +71,7 @@ export interface StoredPendingPaymentOrder {
   orderId: string;
   orderAccessToken: string;
   packageId: PackageId;
-  customer: PaymentCustomerInput;
+  customer?: PaymentCustomerInput;
 }
 
 export function loadPendingPaymentOrderStorage(): StoredPendingPaymentOrder | null {
@@ -165,7 +165,7 @@ export async function fetchPaymentPublicConfig(): Promise<PaymentPublicConfig> {
 
 export async function createOrResumePaymentOrder(params: {
   packageId: PackageId;
-  customer: PaymentCustomerInput;
+  customer?: PaymentCustomerInput;
   previousOrderId?: string | null;
   previousOrderAccessToken?: string | null;
   replaceExpired?: boolean;

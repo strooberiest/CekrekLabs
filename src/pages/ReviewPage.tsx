@@ -127,6 +127,7 @@ export const ReviewPage: React.FC = () => {
   const selectedPackage = useSessionStore((s) => s.selectedPackage);
   const selectedFrameId = useSessionStore((s) => s.selectedFrameId);
   const photos = useSessionStore((s) => s.photos);
+  const captureHistory = useSessionStore((s) => s.captureHistory);
   const livePhotos = useSessionStore((s) => s.livePhotos);
   const rawSessionRecording = useSessionStore((s) => s.rawSessionRecording);
   const retakeLiveRecordings = useSessionStore((s) => s.retakeLiveRecordings);
@@ -636,7 +637,7 @@ export const ReviewPage: React.FC = () => {
       printJob.status === 'completed'
     ) {
       stopSessionTimer();
-      navigate('/send-photo');
+      navigate('/complete');
       return;
     }
 
@@ -681,6 +682,7 @@ export const ReviewPage: React.FC = () => {
       const originalsPayload = await buildOriginalSessionPhotosPayload(
         photos,
         frame.slots.length,
+        captureHistory,
       );
 
       // 3) Compose two identical strips onto a 300 DPI SUN Crack 'N Share 4R sheet (1200x1800px)
@@ -738,8 +740,8 @@ export const ReviewPage: React.FC = () => {
         retakeLiveRecordings,
       });
 
-      // 5) Immediately navigate customer to /send-photo without waiting for printer or GIF encoding
-      navigate('/send-photo');
+      // 5) Immediately navigate customer to /complete (Private QR Gallery & Print Status)
+      navigate('/complete');
     } catch (err) {
       const msg = err instanceof Error ? err.message : id.editor.preparePrintError;
       setComposeError(msg);

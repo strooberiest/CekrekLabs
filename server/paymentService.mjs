@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadServerEnv, syncServerEnvIfChanged } from './emailService.mjs';
+import { loadServerEnv, syncServerEnvIfChanged } from './envLoader.mjs';
 
 const ROOT_DIR = process.cwd();
 const PAYMENTS_DIR = path.resolve(ROOT_DIR, '.booth-runtime', 'payments');
@@ -134,6 +134,12 @@ export function getPaymentConfig() {
     .trim()
     .replace(/\/+$/, '');
   const operatorPin = String(process.env.BOOTH_OPERATOR_PIN || '').trim();
+  const kioskCustomerName = String(
+    process.env.FINTAR_KIOSK_CUSTOMER_NAME || 'Kiosk CekrekLabs',
+  ).trim();
+  const kioskCustomerEmail = String(
+    process.env.FINTAR_KIOSK_CUSTOMER_EMAIL || 'cekreklabs@gmail.com',
+  ).trim();
 
   return {
     apiKey,
@@ -149,6 +155,8 @@ export function getPaymentConfig() {
     overtimeFee,
     paymentExpiryMinutes,
     operatorPin,
+    kioskCustomerName,
+    kioskCustomerEmail,
   };
 }
 
@@ -734,6 +742,27 @@ function evaluateOvertimePaymentRequirement(order, cfg = getPaymentConfig(), now
     thresholdSeconds: thresholdSec,
     warningSeconds: cfg.overtimeWarningSeconds,
   };
+}
+
+/**
+ * Backend check used by galleryService.mjs to block gallery issuance/downloads
+ * whenever a paid session has an unpaid overtime fee past threshold.
+ */
+export function checkOvertimeLockForOrder(orderId) {
+  const cfg = getPaymentConfig();
+  if (!cfg.paymentEnabled || !orderId) return { locked: false };
+  const order = loadOrderById(orderId);
+  if (!order) return { locked: false };
+  const evalRes = evaluateOvertimePaymentRequirement(order, cfg);
+  if (evalRes.overtimeRequired) {
+    return {
+      locked: true,
+      overtimeFee: evalRes.overtimeFee,
+      overtimeSeconds: evalRes.timing.overtimeSeconds,
+      error: `Biaya tambahan waktu Rp${new Intl.NumberFormat('id-ID').format(evalRes.overtimeFee)} wajib dilunasi sebelum mencetak atau mengunduh foto.`,
+    };
+  }
+  return { locked: false };
 }
 
 /**
@@ -1434,10 +1463,22 @@ export async function handlePaymentApiRequest(req, res) {
         }
       }
 
-      const customerCheck = validateCustomerInput(body.customer);
-      if (!customerCheck.ok) {
-        sendJson(res, 400, { error: customerCheck.error });
-        return true;
+      // Fintar Direct API requires customer.name + (customer.email or customer.phone) (HTTP 422 otherwise).
+      // When customer form is omitted on kiosk /payment, use the real configured merchant kiosk contact
+      // (FINTAR_KIOSK_CUSTOMER_NAME + FINTAR_KIOSK_CUSTOMER_EMAIL) — never fabricated fake user data.
+      let resolvedCustomer;
+      if (body.customer && typeof body.customer === 'object' && Object.keys(body.customer).length > 0) {
+        const customerCheck = validateCustomerInput(body.customer);
+        if (!customerCheck.ok) {
+          sendJson(res, 400, { error: customerCheck.error });
+          return true;
+        }
+        resolvedCustomer = customerCheck.customer;
+      } else {
+        resolvedCustomer = {
+          name: cfg.kioskCustomerName || 'Kiosk CekrekLabs',
+          email: cfg.kioskCustomerEmail || 'cekreklabs@gmail.com',
+        };
       }
 
       const now = Date.now();
@@ -1459,7 +1500,7 @@ export async function handlePaymentApiRequest(req, res) {
         external_id: externalId,
         payment_methods: ['qris'],
         expires_in_minutes: cfg.paymentExpiryMinutes,
-        customer: customerCheck.customer,
+        customer: resolvedCustomer,
       };
 
       const tx = await callFintarCreateTransaction(cfg, fintarPayload, idempotencyKey);
@@ -1497,7 +1538,7 @@ export async function handlePaymentApiRequest(req, res) {
         durationSeconds: pkgDef.durationSeconds,
         filterEnabled: pkgDef.filterEnabled,
         mode: cfg.mode,
-        customer: customerCheck.customer,
+        customer: resolvedCustomer,
         qrString,
         instructions: normalizeInstructions(tx?.instructions),
         status: String(tx?.status || 'pending').toLowerCase() === 'succeeded' ? 'succeeded' : 'pending',

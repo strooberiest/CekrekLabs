@@ -19,20 +19,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import {
-  LIVE_FRAMED_MP4_ATTACHMENT_FILENAME,
-  LIVE_RAW_MP4_ATTACHMENT_FILENAME,
-  buildOriginalFilename,
-  detectImageMimeFromBuffer,
-  getSmtpConfig,
-  isSmtpReady,
-  loadServerEnv,
-  mimeTypeToExtension,
-  sendSessionDigitalPhoto,
-  syncServerEnvIfChanged,
-  validateMp4AttachmentBuffer,
-  validateRecipientEmail,
-} from './emailService.mjs';
+import { loadServerEnv, syncServerEnvIfChanged } from './envLoader.mjs';
 import {
   analyzeVideoMotionQuality,
   checkFfmpegAvailable,
@@ -42,10 +29,45 @@ import {
   probeMediaFile,
 } from './ffmpegService.mjs';
 import {
+  createOrRefreshGalleryForSession,
+  findGalleryBySessionId,
+  generateAnimatedGifForSession,
+  getGalleryConfig,
+  handleGalleryApiRequest,
+} from './galleryService.mjs';
+import {
   consumePaidOrderForSession,
   handlePaymentApiRequest,
   verifyAndBindPaidOrderForBoothSession,
 } from './paymentService.mjs';
+
+const LIVE_FRAMED_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-framed.mp4';
+const LIVE_RAW_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-raw.mp4';
+
+function detectImageMimeFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function mimeTypeToExtension(mime) {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+function buildOriginalFilename(shotIndex, mime) {
+  const num = String(Math.max(1, Number(shotIndex) || 1)).padStart(3, '0');
+  return `photo-${num}.${mimeTypeToExtension(mime)}`;
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -150,13 +172,32 @@ function isJobActive(status) {
 }
 
 function toPublicSessionState(record) {
+  const galleryRec = findGalleryBySessionId(record.sessionId);
+  const galleryCfg = getGalleryConfig();
   return {
     sessionId: record.sessionId,
     frameName: record.frameName,
     createdAt: record.createdAt,
     printJob: { ...record.printJob },
-    emailJob: { ...record.emailJob },
     ...(record.liveVideoJob ? { liveVideoJob: { ...record.liveVideoJob } } : {}),
+    gifStatus: record.gifStatus || 'idle',
+    gallery: galleryRec
+      ? {
+          galleryToken: galleryRec.galleryToken,
+          sessionCode: galleryRec.sessionCode,
+          createdAt: galleryRec.createdAt,
+          completedAt: galleryRec.completedAt,
+          expiresAt: galleryRec.expiresAt,
+          uploadStatus: galleryRec.uploadStatus,
+          galleryStatus: galleryRec.galleryStatus,
+          publicHostConfigured: galleryCfg.publicHostConfigured,
+          publicUrl: galleryCfg.publicBaseUrl
+            ? `${galleryCfg.publicBaseUrl}/gallery/${galleryRec.galleryToken}`
+            : null,
+          localPath: `/gallery/${galleryRec.galleryToken}`,
+          assetCount: galleryRec.assets?.length ?? 0,
+        }
+      : null,
     customerClosed: Boolean(record.customerClosed),
   };
 }
@@ -418,10 +459,16 @@ export function sweepExpiredSessions(now = Date.now()) {
     const record = loadSession(sessionId);
     if (!record) continue;
 
+    // Preserve all media for sessions backed by an active 7-day private QR gallery
+    const galleryRec = findGalleryBySessionId(sessionId);
+    if (galleryRec && galleryRec.galleryStatus !== 'expired' && now < galleryRec.expiresAt) {
+      continue;
+    }
+
     if (
       isJobActive(record.printJob?.status) ||
-      isJobActive(record.emailJob?.status) ||
-      isJobActive(record.liveVideoJob?.status)
+      isJobActive(record.liveVideoJob?.status) ||
+      record.gifStatus === 'encoding'
     ) {
       continue;
     }
@@ -498,15 +545,19 @@ export async function handleBoothApiRequest(req, res) {
     return handlePaymentApiRequest(req, res);
   }
 
+  if (pathname.startsWith('/api/gallery/')) {
+    return handleGalleryApiRequest(req, res);
+  }
+
   if (!pathname.startsWith('/api/booth')) {
     return false;
   }
 
   try {
-    // GET /api/booth/health (never exposes SMTP_PASS or secrets!)
+    // GET /api/booth/health
     if (req.method === 'GET' && pathname === '/api/booth/health') {
       const cfg = getBoothConfig();
-      const smtpCfg = getSmtpConfig();
+      const galleryCfg = getGalleryConfig();
       const detected = await detectTargetPrinter(cfg.printerName);
       const ffmpegStatus = await checkFfmpegAvailable();
       sendJson(res, 200, {
@@ -514,9 +565,9 @@ export async function handleBoothApiRequest(req, res) {
         configuredPrinter: cfg.printerName,
         detectedPrinter: detected,
         printMode: cfg.printMode,
-        emailEnabled: smtpCfg.enabled,
-        smtpHost: smtpCfg.host,
-        smtpConfigured: isSmtpReady(),
+        emailEnabled: false,
+        galleryRetentionDays: galleryCfg.retentionDays,
+        galleryPublicHostConfigured: galleryCfg.publicHostConfigured,
         ffmpegAvailable: ffmpegStatus.available,
         retentionMinutes: cfg.retentionMinutes,
       });
@@ -638,6 +689,8 @@ export async function handleBoothApiRequest(req, res) {
 
           savedOriginals.push({
             index: shotIndex,
+            status: typeof item.status === 'string' ? item.status : 'accepted',
+            slotIndex: typeof item.slotIndex === 'number' ? item.slotIndex : i,
             filename,
             mimeType: rawMime,
             size: rawBuf.length,
@@ -655,9 +708,11 @@ export async function handleBoothApiRequest(req, res) {
       const record = {
         sessionId,
         sessionTokenHash: hashToken(sessionToken),
+        paymentOrderId: paymentCheck.orderId || null,
         frameName: typeof body.frameName === 'string' ? body.frameName : 'CekrekLabs Strip',
         framedPreview: framedPreviewMeta,
         originals: savedOriginals,
+        gifStatus: savedOriginals.length > 0 ? 'encoding' : 'idle',
         createdAt: now,
         customerClosed: false,
         customerClosedAt: null,
@@ -726,6 +781,38 @@ export async function handleBoothApiRequest(req, res) {
 
       sessions.set(sessionId, record);
       persistSession(record);
+
+      // Create private 256-bit token QR gallery immediately (7-day retention)
+      createOrRefreshGalleryForSession({
+        sessionId,
+        frameName: record.frameName,
+        paymentOrderId: record.paymentOrderId,
+      });
+
+      // Generate looping Animated GIF in background from confirmed (accepted) pose photos
+      const acceptedFiles = savedOriginals
+        .filter((o) => o.status === 'accepted')
+        .map((o) => path.join(dir, 'originals', o.filename));
+      const gifInputs =
+        acceptedFiles.length > 0
+          ? acceptedFiles
+          : savedOriginals.map((o) => path.join(dir, 'originals', o.filename));
+      if (gifInputs.length > 0) {
+        void generateAnimatedGifForSession(sessionId, gifInputs)
+          .then((gifPath) => {
+            record.gifStatus = gifPath ? 'ready' : 'error';
+            persistSession(record);
+            createOrRefreshGalleryForSession({
+              sessionId,
+              frameName: record.frameName,
+              paymentOrderId: record.paymentOrderId,
+            });
+          })
+          .catch(() => {
+            record.gifStatus = 'error';
+            persistSession(record);
+          });
+      }
 
       // Fire background silent printing immediately without blocking response
       void dispatchPrintJob(record, printPath);
@@ -1070,207 +1157,28 @@ export async function handleBoothApiRequest(req, res) {
         updatedAt: Date.now(),
       };
       persistSession(record);
+      createOrRefreshGalleryForSession({ sessionId, frameName: record.frameName, paymentOrderId: record.paymentOrderId || null });
 
       sendJson(res, 200, { session: toPublicSessionState(record) });
       return true;
     }
 
-    // POST /api/booth/email — Authorized session-bound HD photo delivery via Google SMTP (Nodemailer)
-    // Strictly rejects arbitrary subject/html/attachment payloads; NEVER acts as an open SMTP relay.
+    // POST /api/booth/session/:id/gallery/retry — Retry gallery refresh / GIF preparation
+    const galleryRetryMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/gallery\/retry$/.exec(pathname);
+    if (req.method === 'POST' && galleryRetryMatch) {
+      const sessionId = sanitizeSessionId(galleryRetryMatch[1]);
+      const record = sessionId ? loadSession(sessionId) : null;
+      if (!record) { sendJson(res, 404, { error: 'Session not found.' }); return true; }
+      if (!verifySessionToken(record, getHeaderSessionToken(req))) { sendJson(res, 401, { error: 'Unauthorized session token.' }); return true; }
+      const galleryRes = createOrRefreshGalleryForSession({ sessionId, frameName: record.frameName, paymentOrderId: record.paymentOrderId || null });
+      if (!galleryRes.ok) { sendJson(res, galleryRes.statusCode || 402, { error: galleryRes.error, code: galleryRes.code }); return true; }
+      sendJson(res, 200, { ok: true, session: toPublicSessionState(record) });
+      return true;
+    }
+
+    // Legacy Gmail delivery endpoint removed — replaced by Private QR Gallery
     if (req.method === 'POST' && pathname === '/api/booth/email') {
-      const body = await readJsonBody(req, 16 * 1024);
-      const sessionId = sanitizeSessionId(body.sessionId);
-      const validEmail = validateRecipientEmail(body.email);
-
-      if (!sessionId) {
-        sendJson(res, 400, { error: 'Invalid sessionId.' });
-        return true;
-      }
-      if (!validEmail) {
-        sendJson(res, 400, { error: 'Please enter a valid email address.' });
-        return true;
-      }
-
-      const record = loadSession(sessionId);
-      if (!record) {
-        sendJson(res, 404, { error: 'Session not found or expired.' });
-        return true;
-      }
-
-      // Enforce per-session authorization so customer photos can NEVER be mixed or relayed
-      const token = getHeaderSessionToken(req);
-      if (!verifySessionToken(record, token)) {
-        sendJson(res, 401, { error: 'Unauthorized session token.' });
-        return true;
-      }
-
-      // Prevent duplicate email sends: check both active status AND confirmed prior SMTP acceptance!
-      if (
-        record.emailJob.status === 'sending' ||
-        (record.emailJob.status === 'sent' && record.emailJob.smtpAccepted === true) ||
-        Boolean(record.emailJob.smtpAccepted && record.emailJob.messageId)
-      ) {
-        sendJson(res, 200, {
-          deduplicated: true,
-          session: toPublicSessionState(record),
-        });
-        return true;
-      }
-
-      const sessionDir = getSessionDir(sessionId);
-      const digitalPath = path.join(sessionDir, 'digital.png');
-      if (!fs.existsSync(digitalPath)) {
-        sendJson(res, 410, { error: 'Original HD digital photo is no longer available.' });
-        return true;
-      }
-
-      // Reset completedParts only if customer corrected recipient address after a previous error
-      if (
-        record.emailJob.recipient &&
-        record.emailJob.recipient.toLowerCase() !== validEmail.toLowerCase()
-      ) {
-        record.emailJob.completedParts = [];
-      }
-
-      record.emailJob.status = 'sending';
-      record.emailJob.recipient = validEmail;
-      record.emailJob.smtpAccepted = false;
-      record.emailJob.error = null;
-      record.emailJob.updatedAt = Date.now();
-      persistSession(record);
-
-      try {
-        const pngBuffer = fs.readFileSync(digitalPath);
-
-        // Load lightweight inline preview of final framed strip (if stored for this session)
-        let framedPreview = null;
-        if (record.framedPreview?.file) {
-          const fp = path.join(sessionDir, record.framedPreview.file);
-          if (fs.existsSync(fp)) {
-            framedPreview = {
-              buffer: fs.readFileSync(fp),
-              width: record.framedPreview.width || 0,
-              height: record.framedPreview.height || 0,
-            };
-          }
-        }
-
-        // Load all untouched original raw captures & their lightweight inline previews from THIS session only
-        const originalsDir = path.join(sessionDir, 'originals');
-        const previewsDir = path.join(sessionDir, 'previews');
-        const originals = [];
-        if (Array.isArray(record.originals)) {
-          for (const meta of record.originals) {
-            const origPath = path.join(originalsDir, meta.filename);
-            if (!fs.existsSync(origPath)) continue;
-            let previewBuffer = null;
-            if (meta.previewFile) {
-              const pPath = path.join(previewsDir, meta.previewFile);
-              if (fs.existsSync(pPath)) {
-                previewBuffer = fs.readFileSync(pPath);
-              }
-            }
-            originals.push({
-              index: meta.index,
-              filename: meta.filename,
-              buffer: fs.readFileSync(origPath),
-              previewBuffer,
-            });
-          }
-        }
-
-        // Wait briefly if background FFmpeg cekreklabs-live-raw.mp4 encoding is still finishing
-        const pendingRaw = activeRawEncodes.get(sessionId);
-        if (pendingRaw) {
-          await Promise.race([
-            pendingRaw.catch(() => null),
-            new Promise((r) => setTimeout(r, 45_000)),
-          ]);
-        }
-
-        // Load session-isolated HD MP4 Live Photo videos (`cekreklabs-live-framed.mp4` & `cekreklabs-live-raw.mp4`)
-        let framedMp4 = null;
-        const framedMp4Path = path.join(sessionDir, LIVE_FRAMED_MP4_ATTACHMENT_FILENAME);
-        if (fs.existsSync(framedMp4Path)) {
-          try {
-            const mp4Buffer = fs.readFileSync(framedMp4Path);
-            validateMp4AttachmentBuffer(mp4Buffer);
-            framedMp4 = { buffer: mp4Buffer };
-          } catch {
-            framedMp4 = null;
-          }
-        }
-
-        let rawMp4 = null;
-        const rawMp4Path = path.join(sessionDir, LIVE_RAW_MP4_ATTACHMENT_FILENAME);
-        if (fs.existsSync(rawMp4Path)) {
-          try {
-            const mp4Buffer = fs.readFileSync(rawMp4Path);
-            validateMp4AttachmentBuffer(mp4Buffer);
-            rawMp4 = { buffer: mp4Buffer };
-          } catch {
-            rawMp4 = null;
-          }
-        }
-
-        const receipt = await sendSessionDigitalPhoto({
-          to: validEmail,
-          pngBuffer,
-          framedPreview,
-          framedMp4,
-          rawMp4,
-          originals,
-          frameName: record.frameName,
-          sessionId,
-          alreadySentParts: Array.isArray(record.emailJob.completedParts)
-            ? record.emailJob.completedParts
-            : [],
-        });
-
-        // Mark sent ONLY after Google SMTP explicitly accepted the target recipient
-        record.emailJob.status = 'sent';
-        record.emailJob.deliveryMode = 'smtp';
-        record.emailJob.smtpAccepted = true;
-        record.emailJob.messageId = receipt.messageId;
-        record.emailJob.messageIds = receipt.messageIds || [];
-        record.emailJob.accepted = receipt.accepted;
-        record.emailJob.rejected = receipt.rejected;
-        record.emailJob.smtpResponse = receipt.smtpResponse;
-        record.emailJob.envelopeFrom = receipt.envelopeFrom;
-        record.emailJob.envelopeTo = receipt.envelopeTo;
-        record.emailJob.attachmentFilename = receipt.attachmentFilename;
-        record.emailJob.attachmentSize = receipt.attachmentSize;
-        record.emailJob.attachments = receipt.attachments || [];
-        record.emailJob.originalCount = receipt.originalCount ?? originals.length;
-        record.emailJob.partCount = receipt.partCount ?? 1;
-        record.emailJob.completedParts = receipt.completedParts || [1];
-        record.emailJob.sentAt = Date.now();
-        record.emailJob.updatedAt = Date.now();
-        persistSession(record);
-
-        sendJson(res, 200, {
-          deduplicated: false,
-          session: toPublicSessionState(record),
-        });
-      } catch (err) {
-        record.emailJob.status = 'error';
-        record.emailJob.smtpAccepted = false;
-        if (Array.isArray(err?.completedParts)) {
-          record.emailJob.completedParts = err.completedParts;
-        }
-        record.emailJob.error = err instanceof Error ? err.message : 'Failed to send email.';
-        record.emailJob.updatedAt = Date.now();
-        persistSession(record);
-
-        const httpStatus = err?.statusCode === 429 ? 429 : 502;
-        if (httpStatus === 429 && err?.retryAfterSec) {
-          res.setHeader('Retry-After', String(err.retryAfterSec));
-        }
-        sendJson(res, httpStatus, {
-          error: record.emailJob.error,
-          session: toPublicSessionState(record),
-        });
-      }
+      sendJson(res, 410, { error: 'Pengiriman email sudah dinonaktifkan. Gunakan Galeri QR Pribadi CekrekLabs.' });
       return true;
     }
 

@@ -332,30 +332,26 @@ describe('Per-Slot Idol Positioning (Store, BoothPage, Capture Sequence, Review 
     // Manual slot switching buttons are disabled/removed during capture sequence
     expect(screen.queryByTestId('preview-slot-2')).toBeNull();
 
-    // Advance through all 4 slots (3s countdown + 550ms between shots)
+    // Advance through all 4 slots with per-shot confirmation (GUNAKAN FOTO)
     for (let slot = 0; slot < 4; slot++) {
+      if (slot > 0) {
+        fireEvent.click(screen.getByRole('button', { name: /mulai sesi foto/i }));
+      }
       expect(screen.getByTestId('slot-framing-guide').getAttribute('data-slot-index')).toBe(
         String(slot),
       );
       act(() => {
         vi.advanceTimersByTime(3000);
       });
-      // After 3s, slot is captured
+      // After countdown, confirmation preview appears — click GUNAKAN FOTO to commit to slot
+      expect(screen.getByTestId('shot-confirmation-overlay')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('confirm-accept-btn'));
+
       expect(useSessionStore.getState().photos[slot]).toBeDefined();
       expect(useSessionStore.getState().photos[slot]?.originalDataUrl).toBe(
         `data:image/jpeg;base64,ORIGINAL_RAW_${slot + 1}`,
       );
-      if (slot < 3) {
-        act(() => {
-          vi.advanceTimersByTime(600);
-        });
-      }
     }
-
-    // Wait 700ms after last shot for automatic transition to /review
-    act(() => {
-      vi.advanceTimersByTime(700);
-    });
 
     expect(screen.getByTestId('location-path').textContent).toBe('/review');
 

@@ -44,6 +44,13 @@ function findExecutable(candidates) {
   return candidates[candidates.length - 1];
 }
 
+export function resolveFfmpegBinary() {
+  if (!resolvedFfmpegPath) {
+    resolvedFfmpegPath = findExecutable(FFMPEG_CANDIDATES);
+  }
+  return resolvedFfmpegPath;
+}
+
 export function getFfmpegBin() {
   if (!resolvedFfmpegPath) {
     resolvedFfmpegPath = findExecutable(FFMPEG_CANDIDATES);

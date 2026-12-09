@@ -25,7 +25,9 @@ import {
 } from '../features/packages/packages';
 import type {
   CapturedPhoto,
+  CaptureHistoryItem,
   CaptureMode,
+  CaptureRecordStatus,
   CropTransform,
   PackageId,
   PhotoAdjustments,
@@ -215,6 +217,8 @@ export interface SessionState {
   phase: SessionPhase;
   selectedFrameId: string | null;
   photos: Record<number, CapturedPhoto>;
+  /** Complete chronological history of EVERY original capture (accepted, rejected, retaken, removed) */
+  captureHistory: CaptureHistoryItem[];
   livePhotos: Record<number, SlotLivePhoto>;
   /** Full continuous chronological raw session recording (never overwritten by single-slot retakes) */
   rawSessionRecording: FullSessionLiveRecording | null;
@@ -312,6 +316,8 @@ export interface SessionState {
   setCameraError: (err: string | null) => void;
 
   setPhotoForSlot: (slotIndex: number, photo: CapturedPhoto) => void;
+  recordCapture: (slotIndex: number, photo: CapturedPhoto, status: CaptureRecordStatus) => string;
+  updateCaptureStatus: (captureId: string, status: CaptureRecordStatus) => void;
   removePhotoForSlot: (slotIndex: number) => void;
   swapPhotoSlots: (slotA: number, slotB: number) => void;
   updateCrop: (slotIndex: number, partial: Partial<CropTransform>, recordHistory?: boolean) => void;
@@ -390,6 +396,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   phase: 'home',
   selectedFrameId: null,
   photos: {},
+  captureHistory: [],
   livePhotos: {},
   rawSessionRecording: null,
   retakeLiveRecordings: {},
@@ -473,10 +480,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       ...(pkg.filterEnabled
         ? {}
         : {
-            filter: 'normal',
-            filterIntensity: 0,
-            slotFilters: {},
-          }),
+          filter: 'normal',
+          filterIntensity: 0,
+          slotFilters: {},
+        }),
     }));
     return pkg;
   },
@@ -1050,23 +1057,98 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setRetakeSlot: (retakeSlot) => set({ retakeSlot }),
   setCameraError: (cameraError) => set({ cameraError }),
 
-  setPhotoForSlot: (slotIndex, photo) => {
+  recordCapture: (slotIndex, photo, status) => {
+    const captureId = photo.id || `cap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    set((state) => {
+      const existingIdx = state.captureHistory.findIndex((item) => item.captureId === captureId);
+      if (existingIdx >= 0) {
+        const nextHistory = [...state.captureHistory];
+        nextHistory[existingIdx] = { ...nextHistory[existingIdx], status };
+        return { captureHistory: nextHistory };
+      }
+      const nextItem: CaptureHistoryItem = {
+        captureId,
+        slotIndex,
+        photo,
+        status,
+        sequence: state.captureHistory.length + 1,
+        capturedAt: photo.capturedAt || Date.now(),
+      };
+      return { captureHistory: [...state.captureHistory, nextItem] };
+    });
+    return captureId;
+  },
+
+  updateCaptureStatus: (captureId, status) => {
     set((state) => ({
-      photos: { ...state.photos, [slotIndex]: photo },
-      crops: { ...state.crops, [slotIndex]: { ...DEFAULT_CROP } },
-      slotFilters: {
-        ...state.slotFilters,
-        [slotIndex]: {
-          filterId: state.filter,
-          intensity: state.filterIntensity,
-          seed: state.filterSeed + slotIndex * 9973,
-        },
-      },
+      captureHistory: state.captureHistory.map((item) =>
+        item.captureId === captureId ? { ...item, status } : item,
+      ),
     }));
+  },
+
+  setPhotoForSlot: (slotIndex, photo) => {
+    set((state) => {
+      const prevSlotPhoto = state.photos[slotIndex];
+      let nextHistory = state.captureHistory;
+      if (prevSlotPhoto && prevSlotPhoto.id !== photo.id) {
+        const hadPrev = nextHistory.some((h) => h.captureId === prevSlotPhoto.id);
+        if (hadPrev) {
+          nextHistory = nextHistory.map((h) =>
+            h.captureId === prevSlotPhoto.id ? { ...h, status: 'retaken' as const } : h,
+          );
+        } else {
+          nextHistory = [
+            ...nextHistory,
+            {
+              captureId: prevSlotPhoto.id,
+              slotIndex,
+              photo: prevSlotPhoto,
+              status: 'retaken' as const,
+              sequence: nextHistory.length + 1,
+              capturedAt: prevSlotPhoto.capturedAt || Date.now(),
+            },
+          ];
+        }
+      }
+      const hasNew = nextHistory.some((h) => h.captureId === photo.id);
+      if (hasNew) {
+        nextHistory = nextHistory.map((h) =>
+          h.captureId === photo.id ? { ...h, slotIndex, status: 'accepted' as const } : h,
+        );
+      } else {
+        nextHistory = [
+          ...nextHistory,
+          {
+            captureId: photo.id,
+            slotIndex,
+            photo,
+            status: 'accepted' as const,
+            sequence: nextHistory.length + 1,
+            capturedAt: photo.capturedAt || Date.now(),
+          },
+        ];
+      }
+
+      return {
+        photos: { ...state.photos, [slotIndex]: photo },
+        captureHistory: nextHistory,
+        crops: { ...state.crops, [slotIndex]: { ...DEFAULT_CROP } },
+        slotFilters: {
+          ...state.slotFilters,
+          [slotIndex]: {
+            filterId: state.filter,
+            intensity: state.filterIntensity,
+            seed: state.filterSeed + slotIndex * 9973,
+          },
+        },
+      };
+    });
   },
 
   removePhotoForSlot: (slotIndex) => {
     set((state) => {
+      const removedPhoto = state.photos[slotIndex];
       const nextPhotos = { ...state.photos };
       const nextLivePhotos = { ...state.livePhotos };
       const nextCrops = { ...state.crops };
@@ -1075,8 +1157,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       delete nextLivePhotos[slotIndex];
       delete nextCrops[slotIndex];
       delete nextSlotFilters[slotIndex];
+      const nextHistory = removedPhoto
+        ? state.captureHistory.map((h) =>
+          h.captureId === removedPhoto.id ? { ...h, status: 'removed' as const } : h,
+        )
+        : state.captureHistory;
       return {
         photos: nextPhotos,
+        captureHistory: nextHistory,
         livePhotos: nextLivePhotos,
         crops: nextCrops,
         slotFilters: nextSlotFilters,
@@ -1345,8 +1433,11 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       revokeFullSessionRecordingUrls(r);
     }
     revokeLivePhotosMapUrls(prev.livePhotos);
-    set({
+    set((s) => ({
       photos: {},
+      captureHistory: s.captureHistory.map((h) =>
+        h.status === 'accepted' ? { ...h, status: 'removed' as const } : h,
+      ),
       livePhotos: {},
       rawSessionRecording: null,
       retakeLiveRecordings: {},
@@ -1358,7 +1449,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       retakeSlot: null,
       countdownValue: null,
       liveVideoJob: { ...INITIAL_LIVE_VIDEO_JOB },
-    });
+    }));
   },
 
   resetSession: () => {
@@ -1383,6 +1474,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       phase: 'home',
       selectedFrameId: null,
       photos: {},
+      captureHistory: [],
       livePhotos: {},
       rawSessionRecording: null,
       retakeLiveRecordings: {},

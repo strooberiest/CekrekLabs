@@ -3,10 +3,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Camera,
+  Check,
   FlipHorizontal,
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Upload,
   UserRound,
   X,
@@ -103,6 +105,8 @@ export const BoothPage: React.FC = () => {
   const setMirror = useSessionStore((s) => s.setMirror);
   const setCountdownValue = useSessionStore((s) => s.setCountdownValue);
   const setPhotoForSlot = useSessionStore((s) => s.setPhotoForSlot);
+  const recordCapture = useSessionStore((s) => s.recordCapture);
+  const updateCaptureStatus = useSessionStore((s) => s.updateCaptureStatus);
   const setLivePhotoForSlot = useSessionStore((s) => s.setLivePhotoForSlot);
   const setRawSessionRecording = useSessionStore((s) => s.setRawSessionRecording);
   const setRetakeLiveRecording = useSessionStore((s) => s.setRetakeLiveRecording);
@@ -379,13 +383,24 @@ export const BoothPage: React.FC = () => {
     window.setTimeout(() => setFlashActive(false), 180);
   }, []);
 
+  // Individual per-shot confirmation state (never auto-advances without customer decision)
+  const [pendingCapture, setPendingCapture] = useState<{
+    slotIndex: number;
+    captureId: string;
+    photo: CapturedPhoto;
+  } | null>(null);
+  const pendingLiveClipRef = useRef<{
+    slotIndex: number;
+    clip: ReturnType<typeof extractSlotSegmentFromRecording>;
+    recording: Awaited<ReturnType<typeof finishSessionRecording>>;
+  } | null>(null);
+
   const performSingleCapture = useCallback(
     (slotIndex: number) => {
       if (!frame || capturingLockRef.current) return;
       capturingLockRef.current = true;
       setPhase('capturing');
 
-      // Match exact object-fit: cover framing visible inside camera viewport
       const slotSpec = frame.slots[slotIndex];
       const fallbackAspect = slotSpec ? getSlotAspectRatio(slotSpec) : slotAspect;
       const stageRect = cameraStageRef.current?.getBoundingClientRect();
@@ -407,115 +422,51 @@ export const BoothPage: React.FC = () => {
       triggerFlash();
       playShutterSound(soundEnabled);
 
-      // Mark exact shutter timestamp inside the continuous session recording (NEVER stops/restarts!)
       if (liveRecordingActiveRef.current) {
         markShotTimestamp(slotIndex, shot.capturedAt);
       }
 
-      setPhotoForSlot(slotIndex, shot);
+      // Immediately preserve every original capture in captureHistory (even if rejected/retaken!)
+      const captureId = recordCapture(slotIndex, shot, 'rejected');
       setCountdownValue(null);
 
-      // Case 1: Single-slot Retake — update ONLY this slot's framed Live Photo segment without altering raw session chronology
-      if (retakeSlot !== null) {
-        const finalizeRetake = () => {
-          liveRecordingActiveRef.current = false;
-          setRetakeSlot(null);
-          setSessionRunning(false);
-          setCapturingSlotIdx(null);
-          capturingLockRef.current = false;
-          stopCamera();
-          navigate('/review');
-        };
+      const slotIdolSnapshot = frameSupportsIdol
+        ? (useIdolStore.getState().slotOverlays[slotIndex] ?? null)
+        : null;
 
-        if (liveRecordingActiveRef.current) {
-          const slotIdolSnapshot = frameSupportsIdol
-            ? (useIdolStore.getState().slotOverlays[slotIndex] ?? null)
-            : null;
-          void finishSessionRecording(1000)
-            .then((retakeRec) => {
-              if (!capturingLockRef.current) return;
-              setRetakeLiveRecording(slotIndex, retakeRec);
-              const clip = retakeRec
-                ? extractSlotSegmentFromRecording({
-                  recording: retakeRec,
+      const showConfirmation = () => {
+        setSessionRunning(false);
+        setCapturingSlotIdx(null);
+        capturingLockRef.current = false;
+        setPhase('ready');
+        setPendingCapture({ slotIndex, captureId, photo: shot });
+      };
+
+      if (liveRecordingActiveRef.current) {
+        void finishSessionRecording(850)
+          .then((slotRec) => {
+            liveRecordingActiveRef.current = false;
+            const clip = slotRec
+              ? extractSlotSegmentFromRecording({
+                  recording: slotRec,
                   slotId: slotIndex,
                   photoId: shot.id,
                   mirrored: shot.mirrored,
                   idolConfig: slotIdolSnapshot,
                 })
-                : null;
-              setLivePhotoForSlot(slotIndex, clip);
-              finalizeRetake();
-            })
-            .catch(() => {
-              if (!capturingLockRef.current) return;
-              setLivePhotoForSlot(slotIndex, null);
-              finalizeRetake();
-            });
-        } else {
-          setLivePhotoForSlot(slotIndex, null);
-          finalizeRetake();
-        }
-        return;
+              : null;
+            pendingLiveClipRef.current = { slotIndex, clip, recording: slotRec };
+            showConfirmation();
+          })
+          .catch(() => {
+            liveRecordingActiveRef.current = false;
+            pendingLiveClipRef.current = null;
+            showConfirmation();
+          });
+      } else {
+        pendingLiveClipRef.current = null;
+        showConfirmation();
       }
-
-      // Case 2: Final slot of full session — finish continuous recorder, save full raw recording, and slice per-slot framed clips
-      const updatedPhotos = { ...useSessionStore.getState().photos, [slotIndex]: shot };
-      if (areAllSlotsFilled(frame.id, updatedPhotos)) {
-        if (liveRecordingActiveRef.current) {
-          void finishSessionRecording(1000)
-            .then((fullRecording) => {
-              if (!capturingLockRef.current) return;
-              liveRecordingActiveRef.current = false;
-              setRawSessionRecording(fullRecording);
-              if (fullRecording) {
-                const idolOverlaysState = useIdolStore.getState().slotOverlays;
-                for (let i = 0; i < frame.slots.length; i++) {
-                  const p = updatedPhotos[i];
-                  if (!p) continue;
-                  const clip = extractSlotSegmentFromRecording({
-                    recording: fullRecording,
-                    slotId: i,
-                    photoId: p.id,
-                    mirrored: p.mirrored,
-                    idolConfig: frameSupportsIdol ? (idolOverlaysState[i] ?? null) : null,
-                  });
-                  setLivePhotoForSlot(i, clip);
-                }
-              }
-              setSessionRunning(false);
-              setCapturingSlotIdx(null);
-              capturingLockRef.current = false;
-              stopCamera();
-              navigate('/review');
-            })
-            .catch(() => {
-              if (!capturingLockRef.current) return;
-              liveRecordingActiveRef.current = false;
-              setSessionRunning(false);
-              setCapturingSlotIdx(null);
-              capturingLockRef.current = false;
-              stopCamera();
-              navigate('/review');
-            });
-        } else {
-          setSessionRunning(false);
-          setCapturingSlotIdx(null);
-          capturingLockRef.current = false;
-          betweenTimerRef.current = window.setTimeout(() => {
-            stopCamera();
-            navigate('/review');
-          }, 650);
-        }
-        return;
-      }
-
-      // Case 3: Intermediate slot — KEEP continuous recorder running across pose transition into next countdown!
-      setPhase('betweenShots');
-      betweenTimerRef.current = window.setTimeout(() => {
-        capturingLockRef.current = false;
-        startCountdownRef.current(slotIndex + 1);
-      }, 550);
     },
     [
       capturePhoto,
@@ -524,18 +475,11 @@ export const BoothPage: React.FC = () => {
       frameSupportsIdol,
       markShotTimestamp,
       mirror,
-      navigate,
-      retakeSlot,
+      recordCapture,
       setCountdownValue,
-      setLivePhotoForSlot,
       setPhase,
-      setPhotoForSlot,
-      setRawSessionRecording,
-      setRetakeLiveRecording,
-      setRetakeSlot,
       slotAspect,
       soundEnabled,
-      stopCamera,
       stopLiveRecorder,
       triggerFlash,
     ],
@@ -583,19 +527,8 @@ export const BoothPage: React.FC = () => {
     startCountdownRef.current = startCountdownForSlot;
   }, [startCountdownForSlot]);
 
-  const handleShutterClick = () => {
+  const startSlotCapture = (targetSlot: number) => {
     if (!frame || !isReady || sessionRunning || capturingLockRef.current) return;
-    playBrickSnap(soundEnabled);
-    // Always start automatic capture sequence at Slot #1 (or next empty slot / retakeSlot),
-    // completely independent of whichever slot the user last edited.
-    const targetSlot = retakeSlot !== null ? retakeSlot : nextEmptySlot;
-    if (targetSlot >= frame.slots.length) {
-      stopCamera();
-      navigate('/review');
-      return;
-    }
-
-    // Start ONE continuous full-session MediaRecorder recording when shutter is pressed (never restarts per slot!)
     const activeStream =
       streamRef?.current ??
       (typeof MediaStream !== 'undefined' && videoRef.current?.srcObject instanceof MediaStream
@@ -614,8 +547,72 @@ export const BoothPage: React.FC = () => {
     } else {
       liveRecordingActiveRef.current = false;
     }
-
     startCountdownForSlot(targetSlot);
+  };
+
+  const handleShutterClick = () => {
+    if (!frame || !isReady || sessionRunning || capturingLockRef.current || pendingCapture) return;
+    playBrickSnap(soundEnabled);
+    const targetSlot = retakeSlot !== null ? retakeSlot : nextEmptySlot;
+    if (targetSlot >= frame.slots.length) {
+      stopCamera();
+      navigate('/review');
+      return;
+    }
+    startSlotCapture(targetSlot);
+  };
+
+  // FOTO ULANG: keep rejected photo in captureHistory, stay on SAME slot, immediately restart 5s countdown
+  const handleRejectPendingCapture = () => {
+    if (!pendingCapture) return;
+    playBrickSnap(soundEnabled);
+    const targetSlot = pendingCapture.slotIndex;
+    updateCaptureStatus(pendingCapture.captureId, 'rejected');
+    pendingLiveClipRef.current = null;
+    setPendingCapture(null);
+    setEditingSlotIdx(targetSlot);
+    startSlotCapture(targetSlot);
+  };
+
+  // GUNAKAN FOTO: accept photo into frame slot + live clip, advance to next empty slot or /review
+  const handleAcceptPendingCapture = () => {
+    if (!pendingCapture || !frame) return;
+    playBrickSnap(soundEnabled);
+    const { slotIndex, captureId, photo } = pendingCapture;
+    updateCaptureStatus(captureId, 'accepted');
+    setPhotoForSlot(slotIndex, photo);
+
+    const liveInfo = pendingLiveClipRef.current;
+    if (liveInfo && liveInfo.slotIndex === slotIndex) {
+      setLivePhotoForSlot(slotIndex, liveInfo.clip);
+      if (liveInfo.recording) {
+        setRetakeLiveRecording(slotIndex, liveInfo.recording);
+        if (!useSessionStore.getState().rawSessionRecording) {
+          setRawSessionRecording(liveInfo.recording);
+        }
+      }
+    }
+    pendingLiveClipRef.current = null;
+    setPendingCapture(null);
+
+    if (retakeSlot !== null) {
+      setRetakeSlot(null);
+      stopCamera();
+      navigate('/review');
+      return;
+    }
+
+    const updatedPhotos = { ...useSessionStore.getState().photos, [slotIndex]: photo };
+    if (areAllSlotsFilled(frame.id, updatedPhotos)) {
+      stopCamera();
+      navigate('/review');
+      return;
+    }
+
+    const nextSlot = frame.slots.findIndex((_, i) => !updatedPhotos[i]);
+    if (nextSlot >= 0) {
+      setEditingSlotIdx(nextSlot);
+    }
   };
 
   const handlePauseToggle = () => {
@@ -1033,8 +1030,56 @@ export const BoothPage: React.FC = () => {
               </div>
             )}
 
+            {/* Per-Shot Confirmation Overlay: Preview + FOTO ULANG (Red LEGO) / GUNAKAN FOTO (Yellow LEGO) */}
+            {pendingCapture && (
+              <div
+                data-testid="shot-confirmation-overlay"
+                className="absolute inset-0 z-35 flex flex-col items-center justify-between bg-[#071829]/95 p-4 sm:p-6"
+              >
+                <div className="flex items-center gap-2 bg-[#FFCC13] px-4 py-1.5 text-xs font-extrabold uppercase tracking-wider text-[#17222C] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+                  <span>
+                    Foto {pendingCapture.slotIndex + 1} dari {totalSlots}
+                  </span>
+                </div>
+
+                <div className="my-3 flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
+                  <img
+                    data-testid="shot-confirmation-preview"
+                    src={pendingCapture.photo.dataUrl}
+                    alt={`Pratinjau Foto ${pendingCapture.slotIndex + 1} dari ${totalSlots}`}
+                    className="max-h-full max-w-full border-2 border-white/25 object-contain shadow-[0_14px_32px_rgba(0,0,0,0.55)]"
+                  />
+                </div>
+
+                <div className="flex w-full max-w-xl flex-wrap items-center justify-center gap-4 pb-1">
+                  <BrickButton
+                    testId="confirm-retake-btn"
+                    label="FOTO ULANG"
+                    color="red"
+                    studCount={4}
+                    studRows={1}
+                    size="md"
+                    icon={<RotateCcw className="h-5 w-5" />}
+                    onClick={handleRejectPendingCapture}
+                    className="min-w-[200px] flex-1"
+                  />
+                  <BrickButton
+                    testId="confirm-accept-btn"
+                    label="GUNAKAN FOTO"
+                    color="yellow"
+                    studCount={4}
+                    studRows={1}
+                    size="md"
+                    icon={<Check className="h-5 w-5" />}
+                    onClick={handleAcceptPendingCapture}
+                    className="min-w-[200px] flex-1"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* BOTTOM-LEFT SECONDARY ACTION: Subtle Upload Photos button when camera is ready */}
-            {isReady && !sessionRunning && (
+            {isReady && !sessionRunning && !pendingCapture && (
               <div className="absolute bottom-4 left-4 z-30">
                 <button
                   type="button"

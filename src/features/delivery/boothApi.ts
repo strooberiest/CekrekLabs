@@ -1,4 +1,5 @@
-import type { BoothRemoteSession } from './types';
+import type { BoothGallerySummary, BoothRemoteSession } from './types';
+export type { BoothGallerySummary };
 import type { OriginalSessionPhotoPayload, PreviewThumbnailResult } from './previewThumbs';
 
 export function generateUniqueSessionId(): string {
@@ -6,8 +7,8 @@ export function generateUniqueSessionId(): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
       ? Array.from(crypto.getRandomValues(new Uint8Array(6)))
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('')
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
       : Math.random().toString(36).slice(2, 12);
   return `bp-${ts}-${rand}`;
 }
@@ -80,6 +81,50 @@ export async function submitSilentPrintJob(
     sessionToken: data.sessionToken,
     session: data.session,
   };
+}
+
+export async function fetchBoothSessionStatus(
+  sessionId: string,
+  sessionToken?: string | null,
+): Promise<{ session: BoothRemoteSession }> {
+  const headers: Record<string, string> = {};
+  if (sessionToken) {
+    headers['X-Booth-Session-Token'] = sessionToken;
+  }
+  const res = await fetch(`/api/booth/session/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Gagal memeriksa status sesi (${res.status}).`);
+  }
+  return { session: data.session };
+}
+
+export async function retryBoothGalleryPreparation(
+  sessionId: string,
+  sessionToken?: string | null,
+): Promise<{ session: BoothRemoteSession }> {
+  const res = await fetch(
+    `/api/booth/session/${encodeURIComponent(sessionId)}/gallery/retry`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(sessionToken),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    session?: BoothRemoteSession;
+    error?: string;
+  };
+  if (!res.ok || !data.session) {
+    throw new Error(data.error || `Gagal menyiapkan galeri (${res.status}).`);
+  }
+  return { session: data.session };
 }
 
 export async function pollBoothSession(

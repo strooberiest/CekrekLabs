@@ -184,23 +184,23 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
               customer: { name: 'Riani Putri', email: 'riani@example.com', phone: null },
               ...(pollStatus === 'succeeded'
                 ? {
-                    unlockedSession: {
-                      sessionId: 'bp-paid-session-01',
-                      packageId: 'PREMIUM',
-                      price: 30000,
-                      durationSeconds: 900,
-                      filterEnabled: true,
-                      orderId: 'ord_test_qris_01',
-                      externalId: 'CL-PREMIUM-12345',
-                      fintarTransactionId: 'payreq_sandbox_01',
-                      paidSessionToken: 'paid_tok_secret_01',
-                      sessionStartedAt: now,
-                      sessionExpiresAt: now + 900_000,
-                      customerName: 'Riani Putri',
-                      customerEmail: 'riani@example.com',
-                      customerPhone: null,
-                    },
-                  }
+                  unlockedSession: {
+                    sessionId: 'bp-paid-session-01',
+                    packageId: 'PREMIUM',
+                    price: 30000,
+                    durationSeconds: 900,
+                    filterEnabled: true,
+                    orderId: 'ord_test_qris_01',
+                    externalId: 'CL-PREMIUM-12345',
+                    fintarTransactionId: 'payreq_sandbox_01',
+                    paidSessionToken: 'paid_tok_secret_01',
+                    sessionStartedAt: now,
+                    sessionExpiresAt: now + 900_000,
+                    customerName: 'Riani Putri',
+                    customerEmail: 'riani@example.com',
+                    customerPhone: null,
+                  },
+                }
                 : {}),
             },
           }),
@@ -221,22 +221,11 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
       </MemoryRouter>,
     );
 
-    expect(await screen.findByTestId('payment-customer-form')).toBeInTheDocument();
-    expect(screen.getByTestId('payment-package-price')).toHaveTextContent('Rp30.000');
-
-    // Fill real customer info & submit
-    fireEvent.change(screen.getByLabelText('Nama pelanggan'), {
-      target: { value: 'Riani Putri' },
-    });
-    fireEvent.change(screen.getByLabelText('Email atau nomor HP'), {
-      target: { value: 'riani@example.com' },
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /tampilkan qris/i }));
-    });
-
-    // Dynamic QRIS appears on pure white background with Menunggu Pembayaran status & NO manual bypass button
+    // NO customer form — dynamic QRIS auto-generates immediately on mount + privacy notice is visible!
+    expect(screen.queryByTestId('payment-customer-form')).toBeNull();
     expect(await screen.findByTestId('payment-qris-active')).toBeInTheDocument();
+    expect(screen.getByTestId('payment-package-price')).toHaveTextContent('Rp30.000');
+    expect(screen.getByTestId('payment-privacy-notice')).toHaveTextContent(/7 hari/i);
     expect(screen.getByTestId('payment-status-pending')).toHaveTextContent('Menunggu Pembayaran');
     expect(screen.getByTestId('qris-white-frame')).toHaveStyle({ backgroundColor: '#FFFFFF' });
     const qrImg = await screen.findByTestId('dynamic-qris-image');

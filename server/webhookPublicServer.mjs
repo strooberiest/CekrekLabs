@@ -9,7 +9,7 @@
  * - Point Cloudflare Tunnel strictly to `http://127.0.0.1:4176` (`npm run payment:tunnel`).
  */
 import http from 'node:http';
-import { loadServerEnv } from './emailService.mjs';
+import { loadServerEnv } from './envLoader.mjs';
 import { handleFintarWebhookRequest } from './paymentService.mjs';
 
 loadServerEnv(false);

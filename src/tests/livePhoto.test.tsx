@@ -14,7 +14,7 @@ import { hasAnyLivePhotoMotion } from '../features/livePhoto/liveVideoJobManager
 import type { FullSessionLiveRecording, SlotLivePhoto } from '../features/livePhoto/types';
 import { BoothPage } from '../pages/BoothPage';
 import { ReviewPage } from '../pages/ReviewPage';
-import { SendPhotoPage } from '../pages/SendPhotoPage';
+import { SessionCompletePage } from '../pages/SessionCompletePage';
 import { FRAME_MANIFEST } from '../features/frames/manifest';
 import { useSessionStore } from '../state/session';
 import { useIdolStore } from '../features/idols/store/idolStore';
@@ -287,13 +287,15 @@ describe('HD MP4 Live Photo Pipeline', () => {
       });
     }
 
+    // Shot #1 finishes -> displays per-shot confirmation preview (never auto-advances!)
     expect(screen.queryByTestId('camera-countdown-number')).toBeNull();
-    expect(useSessionStore.getState().photos[0]).toBeDefined();
+    expect(screen.getByTestId('shot-confirmation-overlay')).toBeInTheDocument();
+    expect(useSessionStore.getState().captureHistory).toHaveLength(1);
 
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
+    // Click FOTO ULANG (red brick) -> marks capture rejected, stays on slot 0, restarts 5s countdown
+    fireEvent.click(screen.getByTestId('confirm-retake-btn'));
     expect(screen.getByTestId('camera-countdown-number').textContent).toBe('5');
+    expect(useSessionStore.getState().captureHistory[0].status).toBe('rejected');
 
     fireEvent.click(screen.getByRole('button', { name: /jeda sesi foto/i }));
     expect(screen.queryByTestId('camera-countdown-number')).toBeNull();
@@ -305,6 +307,8 @@ describe('HD MP4 Live Photo Pipeline', () => {
     fireEvent.click(screen.getByRole('button', { name: /batalkan sesi foto/i }));
     expect(screen.queryByTestId('camera-countdown-number')).toBeNull();
     expect(Object.keys(useSessionStore.getState().photos)).toHaveLength(0);
+    // Original rejected capture MUST still be preserved in captureHistory!
+    expect(useSessionStore.getState().captureHistory).toHaveLength(1);
   });
 
   it('renders compact Play/Pause Live Photo video control in /review preview card with still photo as default', () => {
@@ -338,7 +342,7 @@ describe('HD MP4 Live Photo Pipeline', () => {
     expect(screen.queryByTestId('live-photo-preview-canvas')).toBeNull();
   });
 
-  it('keeps HD photo email flow working cleanly when Live Photo MP4 processing fails on /send-photo', async () => {
+  it('keeps SessionCompletePage QR gallery working cleanly when Live Photo MP4 processing fails on /complete', async () => {
     const store = useSessionStore.getState();
     store.selectFrame('blue-basic');
     useSessionStore.setState({
@@ -357,24 +361,25 @@ describe('HD MP4 Live Photo Pipeline', () => {
         ok: true,
         status: 200,
         json: async () => ({
-          deduplicated: false,
           session: {
             sessionId: useSessionStore.getState().sessionId,
             frameName: 'Blue Basic',
             createdAt: Date.now(),
             customerClosed: false,
             printJob: useSessionStore.getState().printJob,
-            emailJob: {
-              status: 'sent',
-              recipient: 'user@example.com',
-              deliveryMode: 'smtp',
-              smtpAccepted: true,
-              messageId: '<msg-ok@gmail.com>',
-              accepted: ['user@example.com'],
-              rejected: [],
-              error: null,
-              sentAt: Date.now(),
-              updatedAt: Date.now(),
+            gifStatus: 'ready',
+            gallery: {
+              galleryToken: 'FallbackToken1234567890ABCDEFGHIJKLMN',
+              sessionCode: 'CL-261208-FALL',
+              createdAt: Date.now(),
+              completedAt: Date.now(),
+              expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+              uploadStatus: 'ready',
+              galleryStatus: 'active',
+              publicHostConfigured: true,
+              publicUrl: 'https://gallery.cekreklabs.id/gallery/FallbackToken1234567890ABCDEFGHIJKLMN',
+              localPath: '/gallery/FallbackToken1234567890ABCDEFGHIJKLMN',
+              assetCount: 5,
             },
           },
         }),
@@ -382,24 +387,15 @@ describe('HD MP4 Live Photo Pipeline', () => {
     );
 
     render(
-      <MemoryRouter initialEntries={['/send-photo']}>
+      <MemoryRouter initialEntries={['/complete']}>
         <Routes>
-          <Route path="/send-photo" element={<SendPhotoPage />} />
-          <Route path="/thank-you" element={<div data-testid="reached-thank-you">OK</div>} />
+          <Route path="/complete" element={<SessionCompletePage />} />
+          <Route path="/" element={<div data-testid="reached-home">Home</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId('live-video-status-badge').dataset.liveStatus).toBe('error');
-    expect(screen.getByTestId('live-video-status-badge').textContent).toMatch(/tetap dikirim/i);
-
-    fireEvent.change(screen.getByLabelText('Alamat email'), {
-      target: { value: 'user@example.com' },
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /kirim fotoku/i }));
-    });
-
-    expect(await screen.findByTestId('reached-thank-you')).toBeInTheDocument();
+    expect(screen.getByText('FOTOMU SUDAH SIAP!')).toBeInTheDocument();
+    expect(await screen.findByTestId('gallery-ready-badge')).toHaveTextContent(/5 File Tersedia/i);
   });
 });

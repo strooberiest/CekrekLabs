@@ -12,6 +12,7 @@ export function boothServicePlugin() {
       !req.url ||
       (!req.url.startsWith('/api/booth') &&
         !req.url.startsWith('/api/payments') &&
+        !req.url.startsWith('/api/gallery') &&
         !req.url.startsWith('/api/webhooks/fintar'))
     ) {
       next();

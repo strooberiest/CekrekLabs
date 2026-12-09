@@ -29,7 +29,6 @@ import {
   operatorListPaymentOrders,
   operatorUnlockPaidOrder,
   operatorWaiveOvertimeFee,
-  parseCustomerContactInput,
   pollPaymentOrderStatus,
   savePendingPaymentOrderStorage,
   type OperatorAuditLogEntry,
@@ -68,10 +67,6 @@ export const PaymentPage: React.FC = () => {
     null;
 
   const [config, setConfig] = useState<PaymentPublicConfig | null>(null);
-  const [customerName, setCustomerName] = useState(storedPending?.customer.name ?? '');
-  const [customerContact, setCustomerContact] = useState(
-    storedPending?.customer.email ?? storedPending?.customer.phone ?? '',
-  );
   const [formError, setFormError] = useState<string | null>(null);
 
   const [order, setOrder] = useState<PublicPaymentOrder | null>(null);
@@ -79,7 +74,7 @@ export const PaymentPage: React.FC = () => {
     storedPending?.orderAccessToken ?? null,
   );
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [creatingOrder, setCreatingOrder] = useState(false);
+  const [creatingOrder, setCreatingOrder] = useState(true);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [unlocked, setUnlocked] = useState(false);
@@ -138,8 +133,14 @@ export const PaymentPage: React.FC = () => {
           navigate('/frames', { replace: true });
         }
       })
-      .catch(() => {
-        // Keep default local display config if server config request hiccups
+      .catch((err) => {
+        if (!active) return;
+        setCreatingOrder(false);
+        setFormError(
+          err instanceof Error
+            ? `${err.message} Pastikan server backend (npm run dev) sudah direstart.`
+            : 'Gagal terhubung ke server pembayaran CekrekLabs. Restart npm run dev lalu coba lagi.',
+        );
       });
     return () => {
       active = false;
@@ -162,33 +163,54 @@ export const PaymentPage: React.FC = () => {
     navigate('/frames', { replace: true });
   }, [navigate, selectedPackage, targetPackageId]);
 
-  // Resume active pending/paid order automatically on page refresh (prevents double billing!)
+  // Auto-create or resume active pending/paid QRIS order immediately on mount (zero customer form, zero duplicate charges!)
   useEffect(() => {
-    if (resumeAttemptedRef.current || !targetPackageId) return;
+    if (resumeAttemptedRef.current || !targetPackageId || !config) return;
+    if (!config.paymentEnabled) return;
     resumeAttemptedRef.current = true;
+
     const saved = loadPendingPaymentOrderStorage();
-    if (!saved || saved.packageId !== targetPackageId) return;
+    const samePackageSaved = saved && saved.packageId === targetPackageId ? saved : null;
 
     setCreatingOrder(true);
-    void pollPaymentOrderStatus({
-      orderId: saved.orderId,
-      orderAccessToken: saved.orderAccessToken,
-      reconcile: false,
+    setFormError(null);
+    void createOrResumePaymentOrder({
+      packageId: targetPackageId,
+      previousOrderId: samePackageSaved?.orderId ?? null,
+      previousOrderAccessToken: samePackageSaved?.orderAccessToken ?? null,
+      replaceExpired: false,
     })
-      .then((loadedOrder) => {
-        setOrder(loadedOrder);
-        setOrderAccessToken(saved.orderAccessToken);
-        if (loadedOrder.status === 'succeeded' && loadedOrder.unlockedSession) {
-          handleVerifiedUnlock(loadedOrder.unlockedSession);
+      .then((res) => {
+        setOrder(res.order);
+        setOrderAccessToken(res.orderAccessToken);
+        setNowMs(Date.now());
+        savePendingPaymentOrderStorage({
+          orderId: res.order.orderId,
+          orderAccessToken: res.orderAccessToken,
+          packageId: targetPackageId,
+        });
+        if (res.order.status === 'succeeded' && res.order.unlockedSession) {
+          handleVerifiedUnlock(res.order.unlockedSession);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         clearPendingPaymentOrderStorage();
+        setFormError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal membuat kode QRIS dinamis. Silakan coba lagi.',
+        );
       })
       .finally(() => {
         setCreatingOrder(false);
       });
-  }, [handleVerifiedUnlock, targetPackageId]);
+    return () => {
+      // Allow clean retry if React StrictMode remounts before order is set
+      if (!order) {
+        resumeAttemptedRef.current = false;
+      }
+    };
+  }, [config, handleVerifiedUnlock, order, targetPackageId]);
 
   // Render dynamic QRIS string (`payment.qr_string`) via `qrcode` library onto crisp white PNG data URL
   useEffect(() => {
@@ -317,21 +339,12 @@ export const PaymentPage: React.FC = () => {
           ? 'expired'
           : order
             ? 'pending'
-            : 'form';
+            : creatingOrder
+              ? 'loading'
+              : 'error';
 
   const submitCreateOrder = async (replaceExpired: boolean) => {
     if (creatingOrder || unlocked) return;
-    const trimmedName = customerName.trim();
-    if (trimmedName.length < 2) {
-      setFormError('Mohon isi nama Anda terlebih dahulu (minimal 2 huruf).');
-      return;
-    }
-    const parsedContact = parseCustomerContactInput(customerContact);
-    if (parsedContact.error) {
-      setFormError(parsedContact.error);
-      return;
-    }
-
     playBrickSnap(soundEnabled);
     setFormError(null);
     setCreatingOrder(true);
@@ -339,11 +352,6 @@ export const PaymentPage: React.FC = () => {
     try {
       const res = await createOrResumePaymentOrder({
         packageId: targetPackageId,
-        customer: {
-          name: trimmedName,
-          email: parsedContact.email,
-          phone: parsedContact.phone,
-        },
         previousOrderId: order?.orderId ?? null,
         previousOrderAccessToken: orderAccessToken,
         replaceExpired,
@@ -356,11 +364,6 @@ export const PaymentPage: React.FC = () => {
         orderId: res.order.orderId,
         orderAccessToken: res.orderAccessToken,
         packageId: targetPackageId,
-        customer: {
-          name: trimmedName,
-          email: parsedContact.email,
-          phone: parsedContact.phone,
-        },
       });
 
       if (res.order.status === 'succeeded' && res.order.unlockedSession) {
@@ -646,9 +649,8 @@ export const PaymentPage: React.FC = () => {
               <ol className="list-decimal space-y-1.5 pl-4 text-xs font-medium leading-relaxed text-[#D8EEFF]">
                 {(
                   order?.instructions?.steps ?? [
-                    'Isi nama dan email atau nomor HP Anda untuk membuat QRIS dinamis.',
                     'Buka aplikasi mobile banking atau e-wallet pendukung QRIS.',
-                    'Pindai kode QRIS dan konfirmasi pembayaran sesuai nominal.',
+                    'Pindai kode QRIS di sebelah kanan dan konfirmasi pembayaran sesuai nominal.',
                     `Sesi foto ${displayDurationMin} menit terbuka otomatis begitu pembayaran terverifikasi.`,
                   ]
                 ).map((step, idx) => (
@@ -656,9 +658,24 @@ export const PaymentPage: React.FC = () => {
                 ))}
               </ol>
             </div>
+
+            {/* Privacy Notice (Required before initial payment) */}
+            <div
+              data-testid="payment-privacy-notice"
+              className="flex flex-col gap-1 bg-[#032D47]/90 p-3.5 text-[11px] font-medium leading-relaxed text-[#B8DDF7]"
+            >
+              <div className="font-extrabold uppercase tracking-wider text-[#FFE673]">
+                Privasi & Penyimpanan Galeri Pribadi
+              </div>
+              <ul className="list-disc space-y-0.5 pl-4">
+                <li>Seluruh hasil jepretan, termasuk foto ulang, akan tersimpan dalam galeri pribadi.</li>
+                <li>Galeri dapat diakses oleh siapa pun yang memiliki QR atau link rahasia.</li>
+                <li>Seluruh hasil foto disimpan selama 7 hari, lalu seluruh media dihapus otomatis.</li>
+              </ul>
+            </div>
           </div>
 
-          {/* RIGHT COLUMN: Customer Form -> Clean White Dynamic QRIS -> Verified Unlock */}
+          {/* RIGHT COLUMN: Direct Automatic Dynamic QRIS -> Verified Unlock */}
           <div className="flex flex-col items-center justify-center bg-[#043C5E] p-5 sm:p-6 lg:col-span-7">
             {/* STATE 1: Verified Payment Succeeded -> Animated Green Checkmark! */}
             {effectiveStatus === 'succeeded' && (
@@ -678,98 +695,42 @@ export const PaymentPage: React.FC = () => {
               </div>
             )}
 
-            {/* STATE 2: Short Customer Form before Dynamic QRIS Generation */}
-            {effectiveStatus === 'form' && (
-              <form
-                data-testid="payment-customer-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submitCreateOrder(false);
-                }}
-                className="flex w-full max-w-md flex-col gap-4"
-                noValidate
+            {/* STATE 2: Loading / Creating Direct QRIS Automatically */}
+            {effectiveStatus === 'loading' && (
+              <div
+                data-testid="payment-qris-loading"
+                className="flex flex-col items-center gap-3 py-12 text-center"
               >
-                <div className="text-center">
-                  <div className="mx-auto mb-2 inline-flex h-11 w-11 items-center justify-center bg-[#FFCC13] text-[#17222C]">
-                    <QrCode className="h-6 w-6" />
-                  </div>
-                  <h2 className="font-display text-xl font-extrabold text-[#FFF9EB]">
-                    Buat Kode QRIS Dinamis
-                  </h2>
-                  <p className="mt-1 text-xs font-medium text-[#CBE6FA]">
-                    Masukkan nama serta email atau nomor HP untuk bukti transaksi resmi.
-                  </p>
-                </div>
+                <Loader2 className="h-12 w-12 animate-spin text-[#FFCC13]" />
+                <h2 className="font-display text-xl font-extrabold text-[#FFF9EB]">
+                  Membuat Kode QRIS Dinamis...
+                </h2>
+                <p className="max-w-xs text-xs font-semibold text-[#CBE6FA]">
+                  Menghubungkan ke Fintar.id untuk nominal {formatPackagePriceIdr(displayPrice)}.
+                </p>
+              </div>
+            )}
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFE673]">
-                    Nama Pelanggan
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={customerName}
-                    disabled={creatingOrder}
-                    onChange={(e) => {
-                      setCustomerName(e.target.value);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="Contoh: Riani Putri"
-                    aria-label="Nama pelanggan"
-                    className="w-full border-0 bg-[#07273D] px-3.5 py-3 text-sm font-bold text-[#FFF9EB] placeholder:text-[#7DAAC9] focus:outline-none focus:ring-2 focus:ring-[#FFCC13]"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#FFE673]">
-                    Email atau Nomor WhatsApp / HP
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={160}
-                    value={customerContact}
-                    disabled={creatingOrder}
-                    onChange={(e) => {
-                      setCustomerContact(e.target.value);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="nama@email.com atau 0812xxxxxxxx"
-                    aria-label="Email atau nomor HP"
-                    className="w-full border-0 bg-[#07273D] px-3.5 py-3 text-sm font-bold text-[#FFF9EB] placeholder:text-[#7DAAC9] focus:outline-none focus:ring-2 focus:ring-[#FFCC13]"
-                  />
-                </label>
-
-                {formError && (
-                  <div
-                    role="alert"
-                    data-testid="payment-form-error"
-                    className="flex items-start gap-2 bg-[#E52420] px-3 py-2 text-xs font-bold text-white"
-                  >
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{formError}</span>
-                  </div>
-                )}
-
+            {/* STATE 2b: Error creating QRIS -> Retry button (no customer form) */}
+            {effectiveStatus === 'error' && (
+              <div
+                data-testid="payment-qris-error"
+                className="flex w-full max-w-md flex-col items-center gap-4 py-8 text-center"
+              >
+                <AlertTriangle className="h-10 w-10 text-[#FFCC13]" />
+                <p role="alert" className="bg-[#E52420] px-4 py-2 text-xs font-bold text-white">
+                  {formError ?? 'Gagal membuat kode QRIS. Silakan coba lagi.'}
+                </p>
                 <BrickButton
-                  type="submit"
-                  label={creatingOrder ? 'MEMBUAT QRIS...' : 'TAMPILKAN QRIS'}
+                  label="COBA BUAT QRIS LAGI"
                   color="yellow"
                   studCount={4}
                   studRows={1}
                   size="md"
-                  disabled={creatingOrder}
-                  icon={
-                    creatingOrder ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <QrCode className="h-4 w-4" />
-                    )
-                  }
-                  className="mt-1 w-full"
+                  icon={<QrCode className="h-4 w-4" />}
+                  onClick={() => void submitCreateOrder(false)}
                 />
-              </form>
+              </div>
             )}
 
             {/* STATE 3: Active Dynamic QRIS Waiting for Payment */}

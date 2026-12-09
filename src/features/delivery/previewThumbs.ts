@@ -1,4 +1,4 @@
-import type { CapturedPhoto } from '../../types/frame';
+import type { CapturedPhoto, CaptureHistoryItem, CaptureRecordStatus } from '../../types/frame';
 
 export interface PreviewThumbnailResult {
   dataUrl: string;
@@ -7,8 +7,14 @@ export interface PreviewThumbnailResult {
 }
 
 export interface OriginalSessionPhotoPayload {
-  /** 1-based shot index in frame slot order */
+  /** 1-based chronological capture index */
   index: number;
+  /** Capture status in session ('accepted' | 'rejected' | 'retaken' | 'removed') */
+  status?: CaptureRecordStatus;
+  /** Slot index this capture was taken for */
+  slotIndex?: number;
+  /** Timestamp when photo was captured */
+  capturedAt?: number;
   /** Untouched original capture data URL (no editor crop, filter, adjustment, frame, idol, or sticker) */
   dataUrl: string;
   /** Preserved original MIME type (e.g. 'image/jpeg' or 'image/png') */
@@ -116,23 +122,70 @@ export function createDataUrlPreviewJpeg(
 }
 
 /**
- * Collects all untouched original photos in the exact shot order used by the frame,
- * alongside separate lightweight JPEG inline previews for email rendering.
+ * Collects EVERY untouched original photo captured during the session in chronological order
+ * (accepted, rejected, retaken, and removed) so the customer's private QR gallery includes
+ * all original captures without frame, filter, sticker, vignette, or countdown overlays.
  */
 export async function buildOriginalSessionPhotosPayload(
   photos: Record<number, CapturedPhoto>,
   slotCount: number,
+  captureHistory: CaptureHistoryItem[] = [],
 ): Promise<OriginalSessionPhotoPayload[]> {
-  const ordered: { index: number; photo: CapturedPhoto }[] = [];
-  for (let i = 0; i < slotCount; i++) {
-    const p = photos[i];
-    if (p && (p.originalDataUrl || p.dataUrl)) {
-      ordered.push({ index: i + 1, photo: p });
+  const ordered: {
+    index: number;
+    photo: CapturedPhoto;
+    status: CaptureRecordStatus;
+    slotIndex: number;
+    capturedAt: number;
+  }[] = [];
+
+  if (captureHistory.length > 0) {
+    const seenIds = new Set<string>();
+    const sorted = [...captureHistory].sort((a, b) => a.capturedAt - b.capturedAt || a.sequence - b.sequence);
+    for (const item of sorted) {
+      const p = item.photo;
+      if (!p || !(p.originalDataUrl || p.dataUrl)) continue;
+      if (seenIds.has(p.id)) continue;
+      seenIds.add(p.id);
+      ordered.push({
+        index: ordered.length + 1,
+        photo: p,
+        status: item.status,
+        slotIndex: item.slotIndex,
+        capturedAt: item.capturedAt || p.capturedAt || Date.now(),
+      });
+    }
+    // Safety net: include any accepted slot photo not already in captureHistory
+    for (let i = 0; i < slotCount; i++) {
+      const p = photos[i];
+      if (p && (p.originalDataUrl || p.dataUrl) && !seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        ordered.push({
+          index: ordered.length + 1,
+          photo: p,
+          status: 'accepted',
+          slotIndex: i,
+          capturedAt: p.capturedAt || Date.now(),
+        });
+      }
+    }
+  } else {
+    for (let i = 0; i < slotCount; i++) {
+      const p = photos[i];
+      if (p && (p.originalDataUrl || p.dataUrl)) {
+        ordered.push({
+          index: ordered.length + 1,
+          photo: p,
+          status: 'accepted',
+          slotIndex: i,
+          capturedAt: p.capturedAt || Date.now(),
+        });
+      }
     }
   }
 
   return Promise.all(
-    ordered.map(async ({ index, photo }) => {
+    ordered.map(async ({ index, photo, status, slotIndex, capturedAt }) => {
       const rawDataUrl = photo.originalDataUrl || photo.dataUrl;
       const mimeType = photo.originalMimeType || detectDataUrlMimeType(rawDataUrl, 'image/jpeg');
       const width = photo.originalWidth || photo.width || 0;
@@ -141,6 +194,9 @@ export async function buildOriginalSessionPhotosPayload(
 
       return {
         index,
+        status,
+        slotIndex,
+        capturedAt,
         dataUrl: rawDataUrl,
         mimeType,
         width,

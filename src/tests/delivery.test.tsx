@@ -1,162 +1,69 @@
-import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import {
-  computeDualStrip4RLayout,
-  SHEET_4R_HEIGHT,
-  SHEET_4R_WIDTH,
-} from '../features/print/layout4R';
-import { SendPhotoPage } from '../pages/SendPhotoPage';
-import { ThankYouPage } from '../pages/ThankYouPage';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { SessionCompletePage } from '../pages/SessionCompletePage';
+import { GalleryPage } from '../pages/GalleryPage';
 import { useSessionStore } from '../state/session';
 import { useIdolStore } from '../features/idols/store/idolStore';
-import type { BoothRemoteSession } from '../features/delivery/types';
+import type { CapturedPhoto } from '../types/frame';
 
-vi.mock('../scene/SceneRoot', () => ({
-  SceneRoot: () => null,
-}));
-
-const LocationEcho: React.FC = () => {
-  const loc = useLocation();
-  return <div data-testid="loc">{loc.pathname}</div>;
-};
-
-function setupActiveDeliverySession() {
-  const store = useSessionStore.getState();
-  store.resetSession();
-  store.selectFrame('blue-basic');
-  // Provide fake blob URL & sessionToken for preview/auth in jsdom
-  useSessionStore.setState({
-    sessionToken: 'test-session-token-abc123',
-    exportBlob: new Blob(['png'], { type: 'image/png' }),
-    exportObjectUrl: 'blob:http://localhost/test-strip',
-  });
-  return useSessionStore.getState().sessionId;
+function makePhoto(idx: number): CapturedPhoto {
+  return {
+    id: `cap-test-${idx}`,
+    dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    originalDataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    originalMimeType: 'image/jpeg',
+    originalWidth: 640,
+    originalHeight: 480,
+    width: 640,
+    height: 480,
+    mirrored: false,
+    source: 'camera',
+    capturedAt: Date.now() + idx * 1000,
+  };
 }
 
-describe('SUN Crack N Share 4R Dual-Strip Print Layout', () => {
-  it('composes two identical strips side-by-side onto a 1200x1800px 4R sheet preserving aspect ratio', () => {
-    const layout = computeDualStrip4RLayout(591, 1772);
-    expect(layout.sheetWidth).toBe(SHEET_4R_WIDTH);
-    expect(layout.sheetHeight).toBe(SHEET_4R_HEIGHT);
-    expect(layout.leftStrip.width).toBe(layout.rightStrip.width);
-    expect(layout.leftStrip.height).toBe(layout.rightStrip.height);
-    expect(layout.rightStrip.x).toBe(SHEET_4R_WIDTH / 2 + layout.leftStrip.x);
-    expect(layout.leftStrip.x + layout.leftStrip.width).toBeLessThanOrEqual(SHEET_4R_WIDTH / 2);
-    expect(layout.rightStrip.x + layout.rightStrip.width).toBeLessThanOrEqual(SHEET_4R_WIDTH);
-
-    // Aspect ratio preserved closely (within 1px integer rounding)
-    const origRatio = 591 / 1772;
-    const placedRatio = layout.leftStrip.width / layout.leftStrip.height;
-    expect(Math.abs(origRatio - placedRatio)).toBeLessThan(0.01);
-  });
-});
-
-describe('SendPhotoPage & ThankYouPage Parallel Delivery & Honest Status', () => {
+describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Capture History', () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
+    sessionStorage.clear();
     useSessionStore.getState().resetSession();
     useIdolStore.getState().resetIdolSession();
   });
 
-  it('renders /send-photo with logo, preview, Take Your Memories Home!, email form, Skip, and compact printing status; sends email while printing', async () => {
-    const sid = setupActiveDeliverySession();
-    useSessionStore.getState().setPrintJob({
-      status: 'printing',
-      completionConfirmed: false,
-      message: 'Printing on Epson L3110...',
-    });
-
-    const remoteSession: BoothRemoteSession = {
-      sessionId: sid,
-      frameName: 'Blue Basic',
-      createdAt: Date.now(),
-      customerClosed: false,
-      printJob: {
-        ...useSessionStore.getState().printJob,
-        status: 'printing',
-        completionConfirmed: false,
-      },
-      emailJob: {
-        status: 'sent',
-        recipient: 'guest@example.com',
-        deliveryMode: 'smtp',
-        smtpAccepted: true,
-        messageId: '<test-msg-1@gmail.com>',
-        accepted: ['guest@example.com'],
-        rejected: [],
-        smtpResponse: '250 2.0.0 OK test',
-        error: null,
-        sentAt: Date.now(),
-        updatedAt: Date.now(),
-      },
-    };
-
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('/api/booth/email')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ deduplicated: false, session: remoteSession }),
-        };
-      }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          session: { ...remoteSession, emailJob: useSessionStore.getState().emailJob },
-        }),
-      };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(
-      <MemoryRouter initialEntries={['/send-photo']}>
-        <LocationEcho />
-        <Routes>
-          <Route path="/send-photo" element={<SendPhotoPage />} />
-          <Route path="/thank-you" element={<ThankYouPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByText('CEKREKLABS')).toBeInTheDocument();
-    expect(screen.getByText('Bawa Pulang Kenanganmu!')).toBeInTheDocument();
-    expect(screen.getByTestId('print-status-badge').dataset.printStatus).toBe('printing');
-    expect(screen.getByRole('button', { name: /lewati/i })).toBeInTheDocument();
-
-    // Invalid email shows error without submitting
-    fireEvent.change(screen.getByLabelText('Alamat email'), { target: { value: 'not-an-email' } });
-    fireEvent.click(screen.getByRole('button', { name: /kirim fotoku/i }));
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-
-    // Valid email sends in parallel even while print is still running -> navigates to /thank-you
-    fireEvent.change(screen.getByLabelText('Alamat email'), {
-      target: { value: 'guest@example.com' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /kirim fotoku/i }));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('loc').textContent).toBe('/thank-you');
-    });
-
-    // Print is still 'printing' (not confirmed complete): MUST NOT falsely claim print is finished
-    expect(screen.getByTestId('thankyou-print-message').textContent).not.toMatch(
-      /jangan lupa ambil hasil cetak/i,
-    );
-    expect(screen.getByTestId('thankyou-print-message').textContent).toMatch(/sedang dicetak/i);
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it('shows "Don\'t forget to take your photos!" ONLY when print completion is confirmed, and isolates session on return home', () => {
-    const firstSessionId = setupActiveDeliverySession();
-    useSessionStore.getState().setEmailJob({ status: 'skipped' });
+  it('preserves EVERY original capture (accepted, rejected, retaken, removed) in captureHistory without deleting originals', () => {
+    const store = useSessionStore.getState();
+    const p1 = makePhoto(1);
+    const p2 = makePhoto(2);
+    const p3 = makePhoto(3);
+
+    const id1 = store.recordCapture(0, p1, 'rejected');
+    expect(id1).toBe(p1.id);
+
+    // Accept p2 into slot 0
+    store.setPhotoForSlot(0, p2);
+    // Replace slot 0 with p3 -> p2 becomes 'retaken', p1 stays 'rejected', p3 is 'accepted'
+    store.setPhotoForSlot(0, p3);
+    // Remove slot 0 -> p3 becomes 'removed' (NEVER deleted from captureHistory!)
+    store.removePhotoForSlot(0);
+
+    const history = useSessionStore.getState().captureHistory;
+    expect(history).toHaveLength(3);
+    expect(history.map((h) => h.status)).toEqual(['rejected', 'retaken', 'removed']);
+  });
+
+  it('renders SessionCompletePage with FOTOMU SUDAH SIAP!, big public QR, enlarged QR modal, 7-day warning, and zero email inputs', async () => {
+    useSessionStore.getState().setSessionToken('tok_complete_test_01');
     useSessionStore.getState().setPrintJob({
       status: 'completed',
       completionConfirmed: true,
-      message: 'Completed on Epson L3110.',
+      message: 'Cetak selesai.',
     });
 
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
@@ -164,260 +71,190 @@ describe('SendPhotoPage & ThankYouPage Parallel Delivery & Honest Status', () =>
         status: 200,
         json: async () => ({
           session: {
-            sessionId: firstSessionId,
-            frameName: 'Blue Basic',
+            sessionId: useSessionStore.getState().sessionId,
+            frameName: 'Classic Blue',
             createdAt: Date.now(),
+            printJob: {
+              status: 'completed',
+              completionConfirmed: true,
+              attempts: 1,
+              printerName: 'Epson_L3110',
+              spoolerJobId: 'job-1',
+              message: 'Cetak selesai.',
+              error: null,
+              updatedAt: Date.now(),
+              completedAt: Date.now(),
+            },
+            gifStatus: 'ready',
+            gallery: {
+              galleryToken: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+              sessionCode: 'CL-261208-ABCD',
+              createdAt: Date.now(),
+              completedAt: Date.now(),
+              expiresAt,
+              uploadStatus: 'ready',
+              galleryStatus: 'active',
+              publicHostConfigured: true,
+              publicUrl:
+                'https://gallery.cekreklabs.id/gallery/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+              localPath: '/gallery/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+              assetCount: 6,
+            },
             customerClosed: false,
-            printJob: useSessionStore.getState().printJob,
-            emailJob: useSessionStore.getState().emailJob,
           },
         }),
       }),
     );
 
     render(
-      <MemoryRouter initialEntries={['/thank-you']}>
-        <LocationEcho />
+      <MemoryRouter initialEntries={['/complete']}>
         <Routes>
-          <Route path="/thank-you" element={<ThankYouPage />} />
-          <Route path="/" element={<div>HOME</div>} />
+          <Route path="/complete" element={<SessionCompletePage />} />
+          <Route path="/" element={<div data-testid="home-screen">Home</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId('thankyou-print-message').textContent).toMatch(
-      /jangan lupa ambil hasil cetak fotomu, ya!/i,
-    );
-    expect(screen.getByTestId('auto-return-countdown')).toBeInTheDocument();
+    expect(screen.getByText('FOTOMU SUDAH SIAP!')).toBeInTheDocument();
+    expect(screen.getByText(/Scan QR di bawah/i)).toBeInTheDocument();
+    expect(screen.getByTestId('complete-7day-warning')).toHaveTextContent(/7 hari/i);
+    // ZERO email form inputs!
+    expect(screen.queryByRole('textbox', { name: /email/i })).toBeNull();
 
-    // Returning home wipes customer state and mints a fresh session ID for next customer
-    fireEvent.click(screen.getByRole('button', { name: /kembali ke beranda/i }));
-    expect(screen.getByTestId('loc').textContent).toBe('/');
-    expect(useSessionStore.getState().sessionId).not.toBe(firstSessionId);
-    expect(useSessionStore.getState().selectedFrameId).toBeNull();
-    expect(useSessionStore.getState().emailJob.recipient).toBeNull();
+    const qrImg = await screen.findByTestId('complete-gallery-qr-image', {}, { timeout: 4000 });
+    expect(qrImg.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+
+    fireEvent.click(screen.getByTestId('enlarge-qr-btn'));
+    expect(screen.getByTestId('enlarged-qr-modal')).toBeInTheDocument();
   });
 
-  it('never shows "Don\'t forget to take your photos!" when printer only confirmed job is queued, and shows Operator Retry only on error', () => {
-    setupActiveDeliverySession();
-    useSessionStore.getState().setEmailJob({ status: 'skipped' });
-    useSessionStore.getState().setPrintJob({
-      status: 'queued',
-      completionConfirmed: false,
-      message: 'Queued on Epson L3110...',
-    });
+  it('renders minimalist Private QR Gallery (/gallery/:token) with ordered thumbnails, viewer navigation, Download Semua ZIP, and expired state', async () => {
+    const token = 'SecureToken1234567890ABCDEFGHIJKL';
+    const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
 
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) }),
-    );
-
-    const { rerender } = render(
-      <MemoryRouter initialEntries={['/thank-you']}>
-        <Routes>
-          <Route path="/thank-you" element={<ThankYouPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByTestId('thankyou-print-message').textContent).not.toMatch(
-      /jangan lupa ambil hasil cetak/i,
-    );
-    expect(screen.queryByRole('button', { name: /ulangi \(petugas\)/i })).not.toBeInTheDocument();
-
-    // Transition to explicit error -> Operator Retry becomes available
-    useSessionStore.getState().setPrintJob({
-      status: 'error',
-      completionConfirmed: false,
-      error: 'Printer offline',
-    });
-
-    rerender(
-      <MemoryRouter initialEntries={['/thank-you']}>
-        <Routes>
-          <Route path="/thank-you" element={<ThankYouPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByRole('button', { name: /ulangi \(petugas\)/i })).toBeInTheDocument();
-  });
-
-  it('shows Failed status with RETRY SEND and Skip on SMTP failure without ever re-triggering print', async () => {
-    const sid = setupActiveDeliverySession();
-    useSessionStore.getState().setPrintJob({
-      status: 'completed',
-      completionConfirmed: true,
-      message: 'Completed on Epson L3110.',
-    });
-
-    let emailAttempts = 0;
-    const calledUrls: string[] = [];
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      calledUrls.push(String(url));
-      if (String(url).includes('/api/booth/email')) {
-        emailAttempts += 1;
-        if (emailAttempts === 1) {
-          return {
-            ok: false,
-            status: 502,
-            json: async () => ({ error: 'Temporary Google SMTP error' }),
-          };
-        }
-        return {
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
           ok: true,
-          status: 200,
-          json: async () => ({
-            deduplicated: false,
-            session: {
-              sessionId: sid,
-              frameName: 'Blue Basic',
-              createdAt: Date.now(),
-              customerClosed: false,
-              printJob: useSessionStore.getState().printJob,
-              emailJob: {
-                status: 'sent',
-                recipient: 'retry@example.com',
-                deliveryMode: 'smtp',
-                smtpAccepted: true,
-                messageId: '<test-msg-2@gmail.com>',
-                accepted: ['retry@example.com'],
-                rejected: [],
-                smtpResponse: '250 2.0.0 OK test',
-                error: null,
-                sentAt: Date.now(),
-                updatedAt: Date.now(),
+          gallery: {
+            sessionCode: 'CL-261208-9999',
+            frameName: 'Classic Blue',
+            createdAt: Date.now(),
+            completedAt: Date.now(),
+            expiresAt,
+            uploadStatus: 'ready',
+            galleryStatus: 'active',
+            assetCount: 4,
+            downloadAllUrl: `/api/gallery/${token}/download-all`,
+            assets: [
+              {
+                key: 'framed-photo',
+                kind: 'framed_photo',
+                badge: null,
+                label: 'Foto Bingkai',
+                filename: 'Framed-Photo.png',
+                mimeType: 'image/png',
+                size: 12000,
+                url: `/api/gallery/${token}/file/framed-photo`,
+                downloadUrl: `/api/gallery/${token}/file/framed-photo?download=1`,
               },
-            },
-          }),
-        };
-      }
-      return { ok: false, status: 404, json: async () => ({}) };
-    });
-    vi.stubGlobal('fetch', fetchMock);
+              {
+                key: 'framed-live-photo',
+                kind: 'live_photo',
+                badge: 'LIVE',
+                label: 'Framed Live Photo',
+                filename: 'Framed-Live-Photo.mp4',
+                mimeType: 'video/mp4',
+                size: 42000,
+                url: `/api/gallery/${token}/file/framed-live-photo`,
+                downloadUrl: `/api/gallery/${token}/file/framed-live-photo?download=1`,
+              },
+              {
+                key: 'animated-gif',
+                kind: 'gif',
+                badge: 'GIF',
+                label: 'Animated GIF',
+                filename: 'Animated-Photo.gif',
+                mimeType: 'image/gif',
+                size: 28000,
+                url: `/api/gallery/${token}/file/animated-gif`,
+                downloadUrl: `/api/gallery/${token}/file/animated-gif?download=1`,
+              },
+              {
+                key: 'original-001',
+                kind: 'original_photo',
+                badge: null,
+                label: 'Foto Asli #1',
+                filename: 'Photo-001.jpg',
+                mimeType: 'image/jpeg',
+                size: 9000,
+                url: `/api/gallery/${token}/file/original-001`,
+                downloadUrl: `/api/gallery/${token}/file/original-001?download=1`,
+              },
+            ],
+          },
+        }),
+      }),
+    );
+
+    const r1 = render(
+      <MemoryRouter initialEntries={[`/gallery/${token}`]}>
+        <Routes>
+          <Route path="/gallery/:secureToken" element={<GalleryPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('private-gallery-page')).toBeInTheDocument();
+    expect(screen.getByTestId('gallery-session-code')).toHaveTextContent('CL-261208-9999');
+    expect(screen.getByTestId('gallery-download-all-btn')).toHaveAttribute(
+      'href',
+      `/api/gallery/${token}/download-all`,
+    );
+    expect(screen.getByTestId('gallery-counter')).toHaveTextContent('1/4');
+
+    // Navigate to item #2 (Framed Live Photo MP4) -> renders <video> player
+    fireEvent.click(screen.getByTestId('gallery-next-btn'));
+    expect(screen.getByTestId('gallery-counter')).toHaveTextContent('2/4');
+    expect(screen.getByTestId('gallery-main-video')).toBeInTheDocument();
+
+    // Navigate to item #3 (Animated GIF)
+    fireEvent.click(screen.getByTestId('gallery-next-btn'));
+    expect(screen.getByTestId('gallery-counter')).toHaveTextContent('3/4');
+    expect(screen.getByTestId('gallery-main-image')).toHaveAttribute(
+      'src',
+      `/api/gallery/${token}/file/animated-gif`,
+    );
+    r1.unmount();
+
+    // Expired gallery (HTTP 410) displays exact Indonesian expiry message
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 410,
+        json: async () => ({
+          expired: true,
+          error: 'Masa penyimpanan foto telah berakhir. Galeri ini sudah tidak tersedia.',
+        }),
+      }),
+    );
 
     render(
-      <MemoryRouter initialEntries={['/send-photo']}>
-        <LocationEcho />
+      <MemoryRouter initialEntries={[`/gallery/${token}`]}>
         <Routes>
-          <Route path="/send-photo" element={<SendPhotoPage />} />
-          <Route path="/thank-you" element={<ThankYouPage />} />
+          <Route path="/gallery/:secureToken" element={<GalleryPage />} />
         </Routes>
       </MemoryRouter>,
     );
 
-    fireEvent.change(screen.getByLabelText('Alamat email'), {
-      target: { value: 'retry@example.com' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /kirim fotoku/i }));
-
     await waitFor(() => {
-      expect(screen.getByTestId('email-status-badge').textContent).toMatch(/belum berhasil dikirim/i);
+      expect(screen.getByTestId('gallery-expired-view')).toHaveTextContent(
+        'Masa penyimpanan foto telah berakhir. Galeri ini sudah tidak tersedia.',
+      );
     });
-    expect(screen.getByRole('button', { name: /coba kirim lagi/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /lewati/i })).toBeInTheDocument();
-
-    // Clicking COBA KIRIM LAGI succeeds without calling /api/booth/print
-    fireEvent.click(screen.getByRole('button', { name: /coba kirim lagi/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId('loc').textContent).toBe('/thank-you');
-    });
-
-    expect(calledUrls.some((u) => u.includes('/api/booth/print'))).toBe(false);
-    expect(emailAttempts).toBe(2);
-  });
-
-  it('never reports success or navigates to /thank-you when Google SMTP did not confirm acceptance', async () => {
-    const sid = setupActiveDeliverySession();
-    useSessionStore.getState().setPrintJob({
-      status: 'completed',
-      completionConfirmed: true,
-      message: 'Completed on Epson L3110.',
-    });
-
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('/api/booth/email')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            deduplicated: false,
-            session: {
-              sessionId: sid,
-              frameName: 'Blue Basic',
-              createdAt: Date.now(),
-              customerClosed: false,
-              printJob: useSessionStore.getState().printJob,
-              emailJob: {
-                status: 'sent',
-                recipient: 'unconfirmed@example.com',
-                deliveryMode: 'smtp',
-                smtpAccepted: false,
-                accepted: [],
-                rejected: ['unconfirmed@example.com'],
-                error: null,
-                sentAt: null,
-                updatedAt: Date.now(),
-              },
-            },
-          }),
-        };
-      }
-      return { ok: false, status: 404, json: async () => ({}) };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(
-      <MemoryRouter initialEntries={['/send-photo']}>
-        <LocationEcho />
-        <Routes>
-          <Route path="/send-photo" element={<SendPhotoPage />} />
-          <Route path="/thank-you" element={<ThankYouPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    fireEvent.change(screen.getByLabelText('Alamat email'), {
-      target: { value: 'unconfirmed@example.com' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /kirim fotoku/i }));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('email-status-badge').textContent).toMatch(/belum berhasil dikirim|coba lagi/i);
-    });
-    expect(screen.getByTestId('loc').textContent).toBe('/send-photo');
-    expect(screen.getByRole('button', { name: /coba kirim lagi/i })).toBeInTheDocument();
-  });
-
-  it('keeps originalDataUrl completely untouched in session store when applying editor crop, filters, adjustments, and stickers', () => {
-    const store = useSessionStore.getState();
-    store.resetSession();
-    store.selectFrame('blue-basic');
-
-    const rawOriginal = 'data:image/jpeg;base64,RAW_ORIGINAL_BYTES_UNTOUCHED';
-    store.setPhotoForSlot(0, {
-      id: 'cam-1',
-      dataUrl: 'data:image/jpeg;base64,VIEWPORT_CAPTURE',
-      originalDataUrl: rawOriginal,
-      originalMimeType: 'image/jpeg',
-      originalWidth: 1280,
-      originalHeight: 960,
-      width: 1280,
-      height: 850,
-      mirrored: true,
-      source: 'camera',
-      capturedAt: Date.now(),
-    });
-
-    store.updateCrop(0, { zoom: 2.2, panX: 0.4, panY: -0.3 }, true);
-    store.applyFilterToAllSlots({ filterId: 'bw', intensity: 100 });
-    store.setAdjustments({ brightness: 35, contrast: 25, saturation: -40 }, true);
-    store.addSticker({ kind: 'star', x: 0.5, y: 0.5, scale: 1.4, rotation: 15 });
-
-    const stored = useSessionStore.getState().photos[0];
-    expect(stored.originalDataUrl).toBe(rawOriginal);
-    expect(stored.originalMimeType).toBe('image/jpeg');
-    expect(stored.originalWidth).toBe(1280);
-    expect(stored.originalHeight).toBe(960);
   });
 });

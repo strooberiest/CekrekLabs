@@ -1,0 +1,459 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Film,
+  FolderArchive,
+  Image as ImageIcon,
+  Loader2,
+  Share2,
+  Sparkles,
+} from 'lucide-react';
+
+interface GalleryAssetItem {
+  key: string;
+  kind: 'framed_photo' | 'live_photo' | 'gif' | 'original_photo';
+  badge: string | null;
+  label: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  url: string;
+  downloadUrl: string;
+}
+
+interface GalleryPayload {
+  sessionCode: string;
+  frameName: string;
+  createdAt: number;
+  completedAt: number;
+  expiresAt: number;
+  uploadStatus: string;
+  galleryStatus: string;
+  assetCount: number;
+  assets: GalleryAssetItem[];
+  downloadAllUrl: string;
+}
+
+function formatWibDate(ts: number): string {
+  try {
+    const d = new Date(ts);
+    const datePart = new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Asia/Jakarta',
+    }).format(d);
+    const timePart = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Jakarta',
+    }).format(d);
+    return `${datePart}, pukul ${timePart.replace(':', '.')} WIB`;
+  } catch {
+    return new Date(ts).toLocaleString('id-ID');
+  }
+}
+
+function formatShortDate(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date(ts));
+  } catch {
+    return new Date(ts).toLocaleDateString('id-ID');
+  }
+}
+
+/**
+ * CekrekLabs Private Digital Gallery (`/gallery/:secureToken`).
+ * Clean, minimalist, white/off-white mobile-first viewer inspired by fot.ooo:
+ * - No LEGO background clutter — full focus on customer photos, MP4 Live Photo, and GIF.
+ * - Asset order: 1. Final Framed Photo, 2. Framed Live Photo (LIVE), 3. Animated GIF (GIF), 4. All Originals.
+ * - Supports individual download, Web Share API on iOS/Android, and full lossless ZIP download.
+ */
+export const GalleryPage: React.FC = () => {
+  const { secureToken } = useParams<{ secureToken: string }>();
+  const [gallery, setGallery] = useState<GalleryPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [expired, setExpired] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [sharing, setSharing] = useState(false);
+
+  // Enforce noindex, nofollow on private unlisted gallery pages
+  useEffect(() => {
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex, nofollow, noarchive';
+    document.head.appendChild(meta);
+    return () => {
+      document.head.removeChild(meta);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!secureToken) {
+      setLoading(false);
+      setErrorMsg('Tautan galeri tidak valid.');
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setExpired(false);
+    setErrorMsg(null);
+
+    void fetch(`/api/gallery/${encodeURIComponent(secureToken)}`, {
+      method: 'GET',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as {
+          gallery?: GalleryPayload;
+          expired?: boolean;
+          error?: string;
+        };
+        if (!active) return;
+        if (res.status === 410 || data.expired) {
+          setExpired(true);
+          setErrorMsg(
+            data.error ||
+              'Masa penyimpanan foto telah berakhir. Galeri ini sudah tidak tersedia.',
+          );
+          return;
+        }
+        if (!res.ok || !data.gallery) {
+          setErrorMsg(data.error || 'Galeri pribadi tidak ditemukan.');
+          return;
+        }
+        setGallery(data.gallery);
+        setActiveIndex(0);
+      })
+      .catch(() => {
+        if (active) {
+          setErrorMsg('Gagal memuat galeri. Periksa koneksi internet Anda.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [secureToken]);
+
+  const assets = gallery?.assets ?? [];
+  const currentAsset = assets[activeIndex] ?? null;
+
+  const goPrev = useCallback(() => {
+    if (assets.length <= 1) return;
+    setActiveIndex((prev) => (prev - 1 + assets.length) % assets.length);
+  }, [assets.length]);
+
+  const goNext = useCallback(() => {
+    if (assets.length <= 1) return;
+    setActiveIndex((prev) => (prev + 1) % assets.length);
+  }, [assets.length]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') goPrev();
+      if (e.key === 'ArrowRight') goNext();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [goNext, goPrev]);
+
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  const handleShareCurrent = async () => {
+    if (!currentAsset || !canShare || sharing) return;
+    setSharing(true);
+    try {
+      const resp = await fetch(currentAsset.url);
+      const blob = await resp.blob();
+      const file = new File([blob], currentAsset.filename, { type: currentAsset.mimeType });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: `CekrekLabs — ${currentAsset.label}`,
+          files: [file],
+        });
+      } else {
+        await navigator.share({
+          title: `CekrekLabs — ${gallery?.sessionCode ?? 'Galeri Foto'}`,
+          url: window.location.href,
+        });
+      }
+    } catch {
+      // User cancelled share sheet
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div
+        data-testid="gallery-loading"
+        className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#FAFAFA] p-6 text-[#17222C]"
+      >
+        <Loader2 className="h-9 w-9 animate-spin text-[#17222C]" />
+        <p className="mt-3 text-sm font-semibold text-[#52606D]">Memuat galeri pribadi...</p>
+      </div>
+    );
+  }
+
+  if (expired || errorMsg || !gallery) {
+    return (
+      <div
+        data-testid={expired ? 'gallery-expired-view' : 'gallery-error-view'}
+        className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[#FAFAFA] p-6 text-center text-[#17222C]"
+      >
+        <div className="max-w-md border border-[#E4E7EB] bg-white p-8 shadow-sm">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center bg-[#17222C] text-xs font-black tracking-widest text-[#FFCC13]">
+            CL
+          </div>
+          <h1 className="text-lg font-extrabold tracking-tight text-[#17222C]">
+            {expired ? 'Galeri Sudah Kedaluwarsa' : 'Galeri Tidak Tersedia'}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#52606D]">
+            {errorMsg || 'Masa penyimpanan foto telah berakhir. Galeri ini sudah tidak tersedia.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="private-gallery-page"
+      className="flex min-h-[100dvh] w-full flex-col bg-[#FAFAFA] text-[#17222C]"
+    >
+      {/* Clean Minimalist Header */}
+      <header className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-white/95 px-4 py-3 backdrop-blur-sm sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center bg-[#17222C] px-2.5 py-1 text-xs font-black uppercase tracking-[0.18em] text-[#FFCC13]">
+              CEKREKLABS
+            </span>
+            <div className="flex flex-col">
+              <span
+                data-testid="gallery-session-code"
+                className="font-mono text-xs font-bold text-[#17222C] sm:text-sm"
+              >
+                {gallery.sessionCode}
+              </span>
+              <span className="text-[11px] font-medium text-[#6B7280]">
+                {formatShortDate(gallery.completedAt)} · {assets.length} file
+              </span>
+            </div>
+          </div>
+
+          <a
+            href={gallery.downloadAllUrl}
+            download="CekrekLabs-Session.zip"
+            data-testid="gallery-download-all-btn"
+            className="inline-flex items-center gap-2 bg-[#17222C] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#273847] sm:text-sm"
+          >
+            <FolderArchive className="h-4 w-4 text-[#FFCC13]" />
+            <span>Download Semua</span>
+          </a>
+        </div>
+
+        {/* Clear 7-day expiry notice */}
+        <div
+          data-testid="gallery-expiry-notice"
+          className="mx-auto mt-2 flex max-w-5xl items-center gap-1.5 text-[11px] font-medium text-[#6B7280]"
+        >
+          <Clock className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
+          <span>
+            Unduh sebelum <strong className="text-[#17222C]">{formatWibDate(gallery.expiresAt)}</strong>.
+            Foto akan dihapus otomatis.
+          </span>
+        </div>
+      </header>
+
+      {/* Main Centered Photo / Video / GIF Viewer */}
+      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6">
+        {currentAsset ? (
+          <div className="flex w-full flex-col items-center gap-4">
+            {/* Viewer Stage with Previous / Next controls */}
+            <div className="relative flex h-[54dvh] w-full items-center justify-center overflow-hidden border border-[#E5E7EB] bg-white p-3 shadow-xs sm:h-[60dvh] sm:p-5">
+              {assets.length > 1 && (
+                <button
+                  type="button"
+                  onClick={goPrev}
+                  aria-label="Foto sebelumnya"
+                  data-testid="gallery-prev-btn"
+                  className="absolute left-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center bg-white/90 text-[#17222C] shadow-md ring-1 ring-black/10 transition hover:bg-white sm:left-4"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              )}
+
+              {currentAsset.kind === 'live_photo' ? (
+                <video
+                  key={currentAsset.key}
+                  data-testid="gallery-main-video"
+                  src={currentAsset.url}
+                  controls
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="max-h-full max-w-full object-contain"
+                />
+              ) : (
+                <img
+                  key={currentAsset.key}
+                  data-testid="gallery-main-image"
+                  src={currentAsset.url}
+                  alt={currentAsset.label}
+                  className="max-h-full max-w-full object-contain"
+                />
+              )}
+
+              {assets.length > 1 && (
+                <button
+                  type="button"
+                  onClick={goNext}
+                  aria-label="Foto berikutnya"
+                  data-testid="gallery-next-btn"
+                  className="absolute right-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center bg-white/90 text-[#17222C] shadow-md ring-1 ring-black/10 transition hover:bg-white sm:right-4"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              )}
+
+              {/* Asset Badge & Index Counter */}
+              <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
+                <span
+                  data-testid="gallery-counter"
+                  className="bg-[#17222C]/85 px-2.5 py-1 font-mono text-xs font-bold text-white"
+                >
+                  {activeIndex + 1}/{assets.length}
+                </span>
+                {currentAsset.badge && (
+                  <span className="bg-[#E52420] px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    {currentAsset.badge}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Individual File Actions (Label + Download + Device Share) */}
+            <div className="flex w-full flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col">
+                <span className="text-sm font-bold text-[#17222C]">{currentAsset.label}</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">
+                  {currentAsset.filename}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {canShare && (
+                  <button
+                    type="button"
+                    onClick={() => void handleShareCurrent()}
+                    disabled={sharing}
+                    data-testid="gallery-share-btn"
+                    className="inline-flex items-center gap-1.5 border border-[#D1D5DB] bg-white px-3.5 py-2 text-xs font-bold text-[#17222C] transition hover:bg-[#F3F4F6] disabled:opacity-50"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>Bagikan</span>
+                  </button>
+                )}
+                <a
+                  href={currentAsset.downloadUrl}
+                  download={currentAsset.filename}
+                  data-testid="gallery-download-item-btn"
+                  className="inline-flex items-center gap-1.5 bg-[#FFCC13] px-4 py-2 text-xs font-extrabold text-[#17222C] transition hover:brightness-95"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-[#6B7280]">Belum ada file pada galeri ini.</p>
+        )}
+      </main>
+
+      {/* Bottom Horizontal Touch-Scrollable Thumbnail Strip */}
+      {assets.length > 0 && (
+        <nav
+          aria-label="Daftar media galeri"
+          data-testid="gallery-thumbnail-strip"
+          className="sticky bottom-0 z-20 border-t border-[#E5E7EB] bg-white px-4 py-3"
+        >
+          <div className="mx-auto flex max-w-5xl items-center gap-2.5 overflow-x-auto pb-1">
+            {assets.map((item, idx) => {
+              const isActive = idx === activeIndex;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveIndex(idx)}
+                  data-testid={`gallery-thumb-${item.key}`}
+                  aria-current={isActive ? 'true' : undefined}
+                  className={`relative flex h-16 w-16 shrink-0 flex-col items-center justify-center overflow-hidden border bg-[#F3F4F6] transition sm:h-20 sm:w-20 ${
+                    isActive
+                      ? 'border-[#17222C] ring-2 ring-[#17222C] ring-offset-1'
+                      : 'border-[#E5E7EB] opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {item.kind === 'live_photo' ? (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#17222C] text-white">
+                      <Film className="h-5 w-5 text-[#FFCC13]" />
+                      <span className="text-[9px] font-extrabold uppercase tracking-wider">
+                        LIVE
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <img
+                        src={item.url}
+                        alt={item.label}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                      {item.badge && (
+                        <span className="absolute right-1 top-1 bg-[#17222C]/90 px-1 py-0.5 text-[8px] font-extrabold uppercase text-[#FFCC13]">
+                          {item.badge}
+                        </span>
+                      )}
+                      {item.kind === 'framed_photo' && (
+                        <span className="absolute bottom-0 inset-x-0 bg-[#17222C]/80 py-0.5 text-center text-[8px] font-bold text-white">
+                          FINAL
+                        </span>
+                      )}
+                      {item.kind === 'original_photo' && !item.badge && (
+                        <span className="sr-only">
+                          <ImageIcon className="h-3 w-3" />
+                        </span>
+                      )}
+                      {item.kind === 'gif' && !item.badge && (
+                        <span className="sr-only">
+                          <Sparkles className="h-3 w-3" />
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+    </div>
+  );
+};

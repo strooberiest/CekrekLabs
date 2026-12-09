@@ -112,6 +112,17 @@ export interface TextOverlay {
   fontSize: number; // relative to frame width (e.g. 0.045)
 }
 
+export type CaptureRecordStatus = 'accepted' | 'rejected' | 'retaken' | 'removed';
+
+export interface CaptureHistoryItem {
+  captureId: string;
+  slotIndex: number;
+  photo: CapturedPhoto;
+  status: CaptureRecordStatus;
+  sequence: number;
+  capturedAt: number;
+}
+
 export type TimerSeconds = 3 | 5 | 10;
 export type CaptureMode = 'auto' | 'manual';
 

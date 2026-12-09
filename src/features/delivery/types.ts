@@ -49,13 +49,29 @@ export interface EmailJobState {
   updatedAt: number | null;
 }
 
+export interface BoothGallerySummary {
+  galleryToken: string;
+  sessionCode: string;
+  createdAt: number;
+  completedAt: number;
+  expiresAt: number;
+  uploadStatus: string;
+  galleryStatus: string;
+  publicHostConfigured: boolean;
+  publicUrl: string | null;
+  localPath: string;
+  assetCount: number;
+}
+
 export interface BoothRemoteSession {
   sessionId: string;
   frameName: string;
   createdAt: number;
   printJob: PrintJobState;
-  emailJob: EmailJobState;
+  emailJob?: EmailJobState;
   liveVideoJob?: LiveVideoJobState;
+  gifStatus?: string;
+  gallery?: BoothGallerySummary | null;
   customerClosed: boolean;
 }
 

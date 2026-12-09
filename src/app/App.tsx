@@ -12,8 +12,8 @@ import { PaymentPage } from '../pages/PaymentPage';
 import { FramesPage } from '../pages/FramesPage';
 import { BoothPage } from '../pages/BoothPage';
 import { ReviewPage } from '../pages/ReviewPage';
-import { SendPhotoPage } from '../pages/SendPhotoPage';
-import { ThankYouPage } from '../pages/ThankYouPage';
+import { SessionCompletePage } from '../pages/SessionCompletePage';
+import { GalleryPage } from '../pages/GalleryPage';
 import { SampleBoardPage } from '../pages/SampleBoardPage';
 import { id } from '../i18n';
 
@@ -63,11 +63,25 @@ const AppShell: React.FC = () => {
   const location = useLocation();
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const theme = getBaseplateThemeForPath();
+  const isPrivateGalleryRoute = location.pathname.startsWith('/gallery/');
+
+  // Private QR Gallery (`/gallery/:secureToken`) renders on a clean minimalist white surface
+  // without LEGO 3D background, booth navbar, session timer, or booth footer.
+  if (isPrivateGalleryRoute) {
+    return (
+      <Routes>
+        <Route path="/gallery/:secureToken" element={<GalleryPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    );
+  }
+
   const hideGlobalNavbar =
     location.pathname === '/' ||
     location.pathname.startsWith('/payment') ||
     location.pathname.startsWith('/booth') ||
     location.pathname.startsWith('/review') ||
+    location.pathname.startsWith('/complete') ||
     location.pathname.startsWith('/send-photo') ||
     location.pathname.startsWith('/thank-you');
 
@@ -120,23 +134,18 @@ const AppShell: React.FC = () => {
             }
           />
           <Route
-            path="/send-photo"
+            path="/complete"
             element={
               <PaidSessionGuard>
-                <SendPhotoPage />
+                <SessionCompletePage />
               </PaidSessionGuard>
             }
           />
-          <Route
-            path="/thank-you"
-            element={
-              <PaidSessionGuard>
-                <ThankYouPage />
-              </PaidSessionGuard>
-            }
-          />
-          <Route path="/print" element={<Navigate to="/send-photo" replace />} />
-          <Route path="/result" element={<Navigate to="/thank-you" replace />} />
+          <Route path="/send-photo" element={<Navigate to="/complete" replace />} />
+          <Route path="/thank-you" element={<Navigate to="/complete" replace />} />
+          <Route path="/print" element={<Navigate to="/complete" replace />} />
+          <Route path="/result" element={<Navigate to="/complete" replace />} />
+          <Route path="/gallery/:secureToken" element={<GalleryPage />} />
           <Route path="/sample-board" element={<SampleBoardPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
