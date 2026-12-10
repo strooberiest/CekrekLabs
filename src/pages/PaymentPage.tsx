@@ -15,7 +15,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { BrickButton, BrickStud, getBrickColorSpec } from '../components/brick-system';
+import { BrickButton } from '../components/brick-system';
 import {
   formatPackagePriceIdr,
   formatRemainingSeconds,
@@ -45,6 +45,7 @@ import {
 import { useSessionStore, type ActivatePaidSessionPayload } from '../state/session';
 import type { PackageId } from '../types/frame';
 import { playBrickSnap } from '../utils/sound';
+import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { id } from '../i18n';
 
 export const PaymentPage: React.FC = () => {
@@ -88,6 +89,8 @@ export const PaymentPage: React.FC = () => {
 
   // Payment method selection: QRIS (Fintar) vs CASH (6-digit operator code, offline-capable)
   const [paymentTab, setPaymentTab] = useState<'QRIS' | 'CASH'>('QRIS');
+  const [qrisEnabledSetting, setQrisEnabledSetting] = useState(true);
+  const [cashEnabledSetting, setCashEnabledSetting] = useState(true);
   const [cashCode, setCashCode] = useState('');
   const [cashSubmitting, setCashSubmitting] = useState(false);
   const [cashError, setCashError] = useState<string | null>(null);
@@ -153,6 +156,26 @@ export const PaymentPage: React.FC = () => {
     },
     [activatePaidSession, navigate],
   );
+
+  // Sync admin payment method toggles (qrisEnabled / cashEnabled) from `/api/catalog/sync`
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogSync().then((synced) => {
+      if (!active || !synced?.publicSettings) return;
+      const qrisOn = synced.publicSettings.qrisEnabled !== false;
+      const cashOn = synced.publicSettings.cashEnabled !== false;
+      setQrisEnabledSetting(qrisOn);
+      setCashEnabledSetting(cashOn);
+      if (!qrisOn && cashOn) {
+        setPaymentTab('CASH');
+      } else if (qrisOn && !cashOn) {
+        setPaymentTab('QRIS');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Load backend payment config; if payment is explicitly disabled by operator in .env, pass straight through
   useEffect(() => {
@@ -584,8 +607,6 @@ export const PaymentPage: React.FC = () => {
     }
   };
 
-  const yellow = getBrickColorSpec('yellow', 'vivid');
-
   return (
     <main
       data-testid="payment-page"
@@ -605,30 +626,13 @@ export const PaymentPage: React.FC = () => {
             onClick={handleBackToHome}
           />
 
-          <div
-            style={{
-              backgroundColor: yellow.main,
-              boxShadow: `inset 2px 2px 0 ${yellow.rimLight}, inset -2px -3px 0 ${yellow.rimDark}, 0 6px 14px rgba(4,24,44,0.38)`,
-            }}
-            className="plastic-grain inline-flex items-center gap-2 px-4 py-2 text-sm font-extrabold uppercase tracking-widest text-[#17222C]"
-          >
-            <span className="inline-flex gap-1" aria-hidden="true">
-              <BrickStud
-                baseColor={yellow.main}
-                highlightColor={yellow.highlight}
-                shadowColor={yellow.shadow}
-                size={11}
-                elevation="low"
-              />
-              <BrickStud
-                baseColor={yellow.main}
-                highlightColor={yellow.highlight}
-                shadowColor={yellow.shadow}
-                size={11}
-                elevation="low"
-              />
-            </span>
-            <span>{id.navbar.brand}</span>
+          <div className="inline-flex items-center justify-center">
+            <img
+              src="/cekreklabs-logo.png"
+              alt={id.navbar.brand}
+              className="h-12 w-auto select-none object-contain drop-shadow-[0_6px_14px_rgba(4,24,44,0.45)] sm:h-14"
+              draggable={false}
+            />
           </div>
 
           <button
@@ -770,49 +774,55 @@ export const PaymentPage: React.FC = () => {
 
           {/* RIGHT COLUMN: Payment Method Tabs (QRIS vs CASH 6-Digit Code) -> Verified Unlock */}
           <div className="flex flex-col items-center justify-center bg-[#043C5E] p-5 sm:p-6 lg:col-span-7">
-            {/* Payment Method Selector Tabs (hidden once unlocked) */}
+            {/* Payment Method Selector Tabs (hidden once unlocked; respects Admin QRIS/CASH toggles) */}
             {effectiveStatus !== 'succeeded' && (
               <div
                 role="tablist"
                 aria-label="Pilih metode pembayaran"
-                className="mb-4 grid w-full max-w-md grid-cols-2 gap-2"
+                className={`mb-4 grid w-full max-w-md gap-2 ${
+                  qrisEnabledSetting && cashEnabledSetting ? 'grid-cols-2' : 'grid-cols-1'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={paymentTab === 'QRIS'}
-                  data-testid="payment-tab-qris"
-                  onClick={() => {
-                    playBrickSnap(soundEnabled);
-                    setPaymentTab('QRIS');
-                    setCashError(null);
-                  }}
-                  className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'QRIS'
-                    ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
-                    : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
-                    }`}
-                >
-                  <QrCode className="h-4 w-4" />
-                  <span>QRIS Otomatis</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={paymentTab === 'CASH'}
-                  data-testid="payment-tab-cash"
-                  onClick={() => {
-                    playBrickSnap(soundEnabled);
-                    setPaymentTab('CASH');
-                    setCashError(null);
-                  }}
-                  className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'CASH'
-                    ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
-                    : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
-                    }`}
-                >
-                  <Banknote className="h-4 w-4" />
-                  <span>Bayar Tunai (CASH)</span>
-                </button>
+                {qrisEnabledSetting && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentTab === 'QRIS'}
+                    data-testid="payment-tab-qris"
+                    onClick={() => {
+                      playBrickSnap(soundEnabled);
+                      setPaymentTab('QRIS');
+                      setCashError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'QRIS'
+                      ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                      : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
+                      }`}
+                  >
+                    <QrCode className="h-4 w-4" />
+                    <span>QRIS Otomatis</span>
+                  </button>
+                )}
+                {cashEnabledSetting && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentTab === 'CASH'}
+                    data-testid="payment-tab-cash"
+                    onClick={() => {
+                      playBrickSnap(soundEnabled);
+                      setPaymentTab('CASH');
+                      setCashError(null);
+                    }}
+                    className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'CASH'
+                      ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                      : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
+                      }`}
+                  >
+                    <Banknote className="h-4 w-4" />
+                    <span>Bayar Tunai (CASH)</span>
+                  </button>
+                )}
               </div>
             )}
 

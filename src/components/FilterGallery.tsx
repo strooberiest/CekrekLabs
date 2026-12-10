@@ -150,11 +150,12 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
 }) => {
   const [category, setCategory] = useState<FilterCategoryId>('featured');
   const [featuredIds, setFeaturedIds] = useState<PhotoFilterId[]>(DEFAULT_FEATURED_FILTER_IDS);
+  const [disabledIds, setDisabledIds] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync featured filters from Admin Dashboard (`/api/catalog/sync`)
+  // Sync featured & active filters from Admin Dashboard (`/api/catalog/sync`)
   useEffect(() => {
     let active = true;
     void fetchCatalogSync().then((synced) => {
@@ -166,6 +167,9 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
       if (featured.length > 0) {
         setFeaturedIds(featured);
       }
+      setDisabledIds(
+        new Set(synced.filterOverrides.filter((f) => !f.isActive).map((f) => f.filterId)),
+      );
     });
     return () => {
       active = false;
@@ -175,8 +179,11 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
   const hasExampleFile = useMemo(() => Boolean(getExampleImageUrl()), []);
   const selectedEntry = useMemo(() => getFilterById(selected), [selected]);
   const filteredEntries = useMemo(
-    () => searchFilters(query, category, featuredIds),
-    [query, category, featuredIds],
+    () =>
+      searchFilters(query, category, featuredIds).filter(
+        (entry) => entry.id === 'normal' || !disabledIds.has(entry.id),
+      ),
+    [query, category, featuredIds, disabledIds],
   );
 
   const handleSafeSelect = (filterId: PhotoFilterId) => {

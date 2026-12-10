@@ -21,7 +21,7 @@ const DEFAULT_ADMIN_DIR = path.resolve(ROOT_DIR, '.booth-runtime', 'admin');
 
 export const DEFAULT_APP_SETTINGS = {
   businessName: 'CekrekLabs',
-  logoUrl: '',
+  logoUrl: '/cekreklabs-logo.png',
   basicPrice: 27000,
   premiumPrice: 30000,
   sessionDurationSeconds: 600,

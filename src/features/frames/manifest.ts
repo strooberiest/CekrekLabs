@@ -1,5 +1,6 @@
 import rawFrames from '../../data/frames.json';
 import type { FrameManifestItem, FrameSlot } from '../../types/frame';
+import type { SyncedCustomFrame } from '../catalog/catalogSync';
 
 export interface ManifestValidationResult {
   valid: FrameManifestItem[];
@@ -108,8 +109,53 @@ export function validateFrameManifest(items: unknown): ManifestValidationResult 
 
 const validated = validateFrameManifest(rawFrames);
 
-export const FRAME_MANIFEST: FrameManifestItem[] = validated.valid;
+const BUILTIN_FRAME_IDS = new Set(validated.valid.map((f) => f.id));
+
+export const FRAME_MANIFEST: FrameManifestItem[] = [...validated.valid];
 export const FRAME_MANIFEST_ERRORS: string[] = validated.errors;
+
+/**
+ * Merges active admin-published custom frames from `/api/catalog/sync` into
+ * `FRAME_MANIFEST` in-place so `/frames`, `/booth`, `/review`, and `compositor.ts`
+ * immediately render and export admin-uploaded frames with their Visual Slot Editor positions.
+ */
+export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): number {
+  if (!Array.isArray(customFrames)) return FRAME_MANIFEST.length;
+  for (let i = FRAME_MANIFEST.length - 1; i >= 0; i -= 1) {
+    if (!BUILTIN_FRAME_IDS.has(FRAME_MANIFEST[i].id)) {
+      FRAME_MANIFEST.splice(i, 1);
+    }
+  }
+  for (const cf of customFrames) {
+    if (!cf || !cf.id || !cf.publicUrl || !Array.isArray(cf.slots) || cf.slots.length === 0) {
+      continue;
+    }
+    const w = Math.max(200, Number(cf.width) || 1200);
+    const h = Math.max(200, Number(cf.height) || 1800);
+    const sortedSlots = [...cf.slots].sort((a, b) => (a.order || 0) - (b.order || 0));
+    const pixelSlots: FrameSlot[] = sortedSlots.map((s) => ({
+      x: Math.round(Math.max(0, Math.min(1, Number(s.x) || 0)) * w),
+      y: Math.round(Math.max(0, Math.min(1, Number(s.y) || 0)) * h),
+      width: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.width) || 0.8)) * w)),
+      height: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.height) || 0.25)) * h)),
+    }));
+    const item: FrameManifestItem = {
+      id: cf.id,
+      name: cf.name,
+      category: cf.category || 'Custom',
+      subcategory: cf.isFeatured ? 'Unggulan' : 'Admin',
+      src: cf.publicUrl,
+      thumbnail: cf.publicUrl,
+      width: w,
+      height: h,
+      slotCount: pixelSlots.length,
+      slots: pixelSlots,
+      slotRenderMode: 'underlay',
+    };
+    FRAME_MANIFEST.unshift(item);
+  }
+  return FRAME_MANIFEST.length;
+}
 
 export function getFrameById(id: string | null | undefined): FrameManifestItem | undefined {
   if (!id) return undefined;

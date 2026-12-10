@@ -41,7 +41,9 @@ import {
   isSessionOvertimeUnpaid,
   verifyAndBindPaidOrderForBoothSession,
 } from './paymentService.mjs';
-import { handleAdminApiRequest } from './adminApi.mjs';
+import { handleAdminApiRequest, hydrateSettingsEnvFromDb } from './adminApi.mjs';
+
+void hydrateSettingsEnvFromDb();
 
 const LIVE_FRAMED_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-framed.mp4';
 const LIVE_RAW_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-raw.mp4';
@@ -84,6 +86,9 @@ export function getBoothConfig() {
   return {
     printerName: process.env.BOOTH_PRINTER_NAME || 'Epson_L3110',
     printMode: (process.env.BOOTH_PRINT_MODE || 'auto').toLowerCase(), // 'auto' | 'simulate'
+    printCopies: Math.max(1, Math.min(10, Number(process.env.BOOTH_PRINT_COPIES || 1))),
+    paperSize: process.env.BOOTH_PRINT_PAPER_SIZE || '4R (4x6 inch)',
+    orientation: process.env.BOOTH_PRINT_ORIENTATION || 'portrait',
     operatorPin: (process.env.BOOTH_OPERATOR_PIN || '').trim(),
     retentionMinutes: Math.max(1, Number(process.env.BOOTH_RETENTION_MINUTES || 15)),
   };
@@ -408,21 +413,22 @@ async function dispatchPrintJob(record, printFilePath) {
       return;
     }
 
-    const { stdout } = await execFileAsync(
-      'lp',
-      [
-        '-d',
-        detectedPrinter,
-        '-t',
-        `cekreklabs-${record.sessionId}`,
-        '-o',
-        'media=4x6',
-        '-o',
-        'fit-to-page',
-        printFilePath,
-      ],
-      { timeout: 15000 },
-    );
+    const mediaOpt = /a4/i.test(cfg.paperSize) ? 'media=A4' : 'media=4x6';
+    const lpArgs = [
+      '-d',
+      detectedPrinter,
+      '-n',
+      String(cfg.printCopies || 1),
+      '-t',
+      `cekreklabs-${record.sessionId}`,
+      '-o',
+      mediaOpt,
+      '-o',
+      'fit-to-page',
+      ...(cfg.orientation === 'landscape' ? ['-o', 'landscape'] : []),
+      printFilePath,
+    ];
+    const { stdout } = await execFileAsync('lp', lpArgs, { timeout: 15000 });
 
     const match = /request id is\s+(\S+)/i.exec(stdout);
     const cupsJobId = match ? match[1] : null;

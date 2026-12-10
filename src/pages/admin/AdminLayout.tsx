@@ -110,18 +110,16 @@ export const AdminLayout: React.FC = () => {
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0B2540] text-white">
       {/* Brand Header */}
-      <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center bg-[#F4C521] font-display text-sm font-black text-[#0B2540] shadow-[0_3px_0_#B88E00]">
-            CL
-          </div>
-          <div>
-            <div className="font-display text-sm font-black tracking-wide text-white">
-              CEKREKLABS
-            </div>
-            <div className="text-[10px] font-bold uppercase tracking-widest text-[#F4C521]">
-              Admin Panel
-            </div>
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
+        <div className="flex flex-col gap-1">
+          <img
+            src="/cekreklabs-logo.png"
+            alt="CEKREKLABS"
+            className="h-10 w-auto self-start object-contain"
+            draggable={false}
+          />
+          <div className="text-[10px] font-bold uppercase tracking-widest text-[#F4C521]">
+            Admin Panel
           </div>
         </div>
         <button

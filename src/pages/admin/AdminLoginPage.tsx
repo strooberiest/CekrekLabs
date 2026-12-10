@@ -40,18 +40,19 @@ export const AdminLoginPage: React.FC = () => {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-[#0B2540] px-4 py-10">
       <div className="w-full max-w-md border-t-4 border-[#F4C521] bg-white p-7 shadow-2xl">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center bg-[#F4C521] font-display text-lg font-black text-[#0B2540] shadow-[0_3px_0_#B88E00]">
-            CL
-          </div>
-          <div>
-            <h1 className="font-display text-xl font-black tracking-tight text-[#0B2540]">
-              CEKREKLABS ADMIN
-            </h1>
-            <p className="text-xs font-medium text-slate-500">
-              Panel Manajemen Photobox & Kode Pembayaran CASH
-            </p>
-          </div>
+        <div className="mb-6 flex flex-col items-center text-center">
+          <img
+            src="/cekreklabs-logo.png"
+            alt="CEKREKLABS"
+            className="h-16 w-auto object-contain"
+            draggable={false}
+          />
+          <h1 className="mt-2 font-display text-lg font-black tracking-tight text-[#0B2540]">
+            CEKREKLABS ADMIN
+          </h1>
+          <p className="text-xs font-medium text-slate-500">
+            Panel Manajemen Photobox & Kode Pembayaran CASH
+          </p>
         </div>
 
         {hasAdminUsers === false && (

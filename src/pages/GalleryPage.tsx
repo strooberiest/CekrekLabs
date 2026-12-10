@@ -241,9 +241,12 @@ export const GalleryPage: React.FC = () => {
       <header className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-white/95 px-4 py-3 backdrop-blur-sm sm:px-6">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center bg-[#17222C] px-2.5 py-1 text-xs font-black uppercase tracking-[0.18em] text-[#FFCC13]">
-              CEKREKLABS
-            </span>
+            <img
+              src="/cekreklabs-logo.png"
+              alt="CEKREKLABS"
+              className="h-10 w-auto select-none object-contain"
+              draggable={false}
+            />
             <div className="flex flex-col">
               <span
                 data-testid="gallery-session-code"

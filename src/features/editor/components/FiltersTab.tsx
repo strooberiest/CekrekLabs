@@ -146,6 +146,7 @@ export const FiltersTab: React.FC<FiltersTabProps> = ({
 }) => {
   const [category, setCategory] = useState<FilterCategoryId>('featured');
   const [featuredIds, setFeaturedIds] = useState<PhotoFilterId[]>(DEFAULT_FEATURED_FILTER_IDS);
+  const [disabledIds, setDisabledIds] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -157,6 +158,10 @@ export const FiltersTab: React.FC<FiltersTabProps> = ({
         .sort((a, b) => (a.featuredOrder || 999) - (b.featuredOrder || 999))
         .map((f) => f.filterId as PhotoFilterId);
       if (featured.length > 0) setFeaturedIds(featured);
+      const disabled = new Set(
+        synced.filterOverrides.filter((f) => !f.isActive).map((f) => f.filterId),
+      );
+      setDisabledIds(disabled);
     });
     return () => {
       active = false;
@@ -165,8 +170,11 @@ export const FiltersTab: React.FC<FiltersTabProps> = ({
 
   const selectedEntry = useMemo(() => getFilterById(selected), [selected]);
   const filteredEntries = useMemo(
-    () => searchFilters(query, category, featuredIds),
-    [query, category, featuredIds],
+    () =>
+      searchFilters(query, category, featuredIds).filter(
+        (entry) => entry.id === 'normal' || !disabledIds.has(entry.id),
+      ),
+    [query, category, featuredIds, disabledIds],
   );
 
   const handleSafeSelect = (filterId: PhotoFilterId) => {

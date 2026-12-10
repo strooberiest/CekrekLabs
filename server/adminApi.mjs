@@ -514,6 +514,60 @@ function parseUrl(req) {
   return new URL(req.url || '/', 'http://127.0.0.1');
 }
 
+export function syncSettingsToProcessEnv(settings) {
+  if (!settings || typeof settings !== 'object') return;
+  if (typeof settings.basicPrice === 'number' && settings.basicPrice > 0) {
+    process.env.BASIC_PRICE = String(settings.basicPrice);
+  }
+  if (typeof settings.premiumPrice === 'number' && settings.premiumPrice > 0) {
+    process.env.PREMIUM_PRICE = String(settings.premiumPrice);
+  }
+  if (typeof settings.sessionDurationSeconds === 'number' && settings.sessionDurationSeconds > 0) {
+    process.env.SESSION_DURATION_SECONDS = String(settings.sessionDurationSeconds);
+  }
+  if (typeof settings.overtimeFee === 'number' && settings.overtimeFee >= 0) {
+    process.env.OVERTIME_FEE = String(settings.overtimeFee);
+  }
+  if (typeof settings.filterUpgradeFee === 'number' && settings.filterUpgradeFee >= 0) {
+    process.env.FILTER_UPGRADE_FEE = String(settings.filterUpgradeFee);
+  }
+  if (typeof settings.redVignetteSeconds === 'number' && settings.redVignetteSeconds > 0) {
+    process.env.OVERTIME_WARNING_SECONDS = String(settings.redVignetteSeconds);
+  }
+  if (typeof settings.overtimeToleranceSeconds === 'number' && settings.overtimeToleranceSeconds > 0) {
+    process.env.OVERTIME_PAYMENT_THRESHOLD_SECONDS = String(settings.overtimeToleranceSeconds);
+  }
+  if (typeof settings.galleryRetentionDays === 'number' && settings.galleryRetentionDays >= 1) {
+    process.env.GALLERY_RETENTION_DAYS = String(Math.floor(settings.galleryRetentionDays));
+  }
+  if (typeof settings.printCopies === 'number' && settings.printCopies >= 1) {
+    process.env.BOOTH_PRINT_COPIES = String(Math.min(10, Math.floor(settings.printCopies)));
+  }
+  if (settings.printerConfig && typeof settings.printerConfig === 'object') {
+    if (settings.printerConfig.printerName) {
+      process.env.BOOTH_PRINTER_NAME = String(settings.printerConfig.printerName);
+    }
+    if (typeof settings.printerConfig.copies === 'number' && settings.printerConfig.copies >= 1) {
+      process.env.BOOTH_PRINT_COPIES = String(Math.min(10, Math.floor(settings.printerConfig.copies)));
+    }
+    if (settings.printerConfig.paperSize) {
+      process.env.BOOTH_PRINT_PAPER_SIZE = String(settings.printerConfig.paperSize);
+    }
+    if (settings.printerConfig.orientation) {
+      process.env.BOOTH_PRINT_ORIENTATION = String(settings.printerConfig.orientation);
+    }
+  }
+}
+
+export async function hydrateSettingsEnvFromDb() {
+  try {
+    const settings = await getAllAppSettings();
+    syncSettingsToProcessEnv(settings);
+  } catch {
+    // ignore startup hydration error
+  }
+}
+
 export async function handleAdminApiRequest(req, res) {
   const parsedUrl = parseUrl(req);
   const pathname = parsedUrl.pathname;
@@ -614,6 +668,8 @@ export async function handleAdminApiRequest(req, res) {
           cashEnabled: settings.cashEnabled,
           maintenanceMode: settings.maintenanceMode,
           cameraMirrorEnabled: Boolean(settings.cameraConfig?.mirrorPreview),
+          cameraResolution: settings.cameraConfig?.resolution || '1280x720',
+          cameraTargetFps: Number(settings.cameraConfig?.targetFps || 30),
         },
         customFrames,
         filterOverrides,
@@ -1651,6 +1707,7 @@ export async function handleAdminApiRequest(req, res) {
     if (pathname === '/api/admin/printer' && method === 'PUT') {
       const body = await readJsonBody(req, 32 * 1024);
       const updated = await updateAppSettings({ printerConfig: body }, admin.username);
+      syncSettingsToProcessEnv(updated);
       await writeAdminAuditLog({
         actorUserId: admin.id,
         actorUsername: admin.username,
@@ -1703,13 +1760,8 @@ export async function handleAdminApiRequest(req, res) {
       }
       const body = await readJsonBody(req, 64 * 1024);
       const updated = await updateAppSettings(body, admin.username);
-      // Sync env-facing prices for new Fintar transactions (does not mutate active sessions)
-      if (typeof updated.basicPrice === 'number') process.env.BASIC_PRICE = String(updated.basicPrice);
-      if (typeof updated.premiumPrice === 'number') process.env.PREMIUM_PRICE = String(updated.premiumPrice);
-      if (typeof updated.sessionDurationSeconds === 'number') {
-        process.env.SESSION_DURATION_SECONDS = String(updated.sessionDurationSeconds);
-      }
-      if (typeof updated.overtimeFee === 'number') process.env.OVERTIME_FEE = String(updated.overtimeFee);
+      // Sync database settings to backend runtime config for NEW sessions/transactions/galleries
+      syncSettingsToProcessEnv(updated);
 
       await writeAdminAuditLog({
         actorUserId: admin.id,

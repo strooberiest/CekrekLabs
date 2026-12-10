@@ -9,6 +9,7 @@ import {
 import type { FilterRegistryEntry } from '../features/filters/types';
 import { formatPackagePriceIdr, PHOTO_PACKAGES } from '../features/packages/packages';
 import { fetchPaymentPublicConfig } from '../features/payments/paymentApi';
+import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { useSessionStore } from '../state/session';
 import { playBrickSnap } from '../utils/sound';
 import { id } from '../i18n';
@@ -252,7 +253,21 @@ export const HomePage: React.FC = () => {
     };
   }, []);
 
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogSync().then((synced) => {
+      if (!active || !synced?.publicSettings) return;
+      setMaintenanceMode(Boolean(synced.publicSettings.maintenanceMode));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleChoosePackage = (packageId: 'BASIC' | 'PREMIUM') => {
+    if (maintenanceMode) return;
     playBrickSnap(soundEnabled);
     // Do NOT start the 15-minute session timer before verified payment succeeds!
     setPendingPackage(packageId);
@@ -264,22 +279,31 @@ export const HomePage: React.FC = () => {
       data-testid="homepage-split-layout"
       className="relative z-10 grid min-h-0 w-full flex-1 grid-cols-1 md:grid-cols-2"
     >
-      {/* Minimal floating CekrekLabs LEGO brand badge (replaces full-width old navbar) */}
-      <div className="pointer-events-none fixed left-3.5 top-3.5 z-30">
+      {maintenanceMode && (
         <div
-          style={{
-            backgroundColor: '#FFCC13',
-            boxShadow:
-              'inset 2px 2px 0 rgba(255,244,184,0.85), inset -2px -3px 0 rgba(176,130,0,0.6), 0 6px 14px rgba(4,24,44,0.38)',
-          }}
-          className="plastic-grain inline-flex items-center gap-2 px-3.5 py-2 text-xs font-extrabold uppercase tracking-widest text-[#17222C] sm:text-sm"
+          role="alert"
+          data-testid="maintenance-mode-overlay"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#051F33]/95 p-6 text-center text-[#FFF9EB]"
         >
-          <span className="inline-flex gap-1" aria-hidden="true">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#FFCC13] shadow-[inset_1px_1px_1px_rgba(255,255,255,0.75),1px_1px_2px_rgba(140,100,0,0.65)]" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#FFCC13] shadow-[inset_1px_1px_1px_rgba(255,255,255,0.75),1px_1px_2px_rgba(140,100,0,0.65)]" />
-          </span>
-          <span>{id.navbar.brand}</span>
+          <div className="max-w-md border-4 border-[#FFCC13] bg-[#064A73] p-8 shadow-2xl">
+            <h1 className="font-display text-3xl font-black uppercase text-[#FFCC13]">
+              Sedang Dalam Perawatan
+            </h1>
+            <p className="mt-3 text-sm font-semibold text-[#D8EEFF]">
+              Photobox CekrekLabs sedang dalam mode perawatan sementara oleh petugas. Silakan tunggu sebentar.
+            </p>
+          </div>
         </div>
+      )}
+      {/* Official CekrekLabs 3D LEGO Logo */}
+      <div className="pointer-events-none fixed left-3.5 top-2.5 z-30">
+        <img
+          src="/cekreklabs-logo.png"
+          alt={id.navbar.brand}
+          data-testid="homepage-brand-logo"
+          className="h-14 w-auto select-none object-contain drop-shadow-[0_6px_14px_rgba(4,24,44,0.48)] sm:h-16"
+          draggable={false}
+        />
       </div>
 
       {/* LEFT 50% — PAKET BASIC (Tanpa Filter, Rp25.000) on LEGO Blue Baseplate */}

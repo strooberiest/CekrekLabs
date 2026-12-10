@@ -13,7 +13,9 @@ import {
   FRAME_MANIFEST,
   getAvailableSlotCounts,
   isFrameCompatibleWithIdolOverlay,
+  registerSyncedCustomFrames,
 } from '../features/frames/manifest';
+import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import { useSessionStore } from '../state/session';
 import { playBrickSnap } from '../utils/sound';
@@ -45,6 +47,22 @@ export const FramesPage: React.FC = () => {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [search, setSearch] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [catalogTick, setCatalogTick] = useState(0);
+
+  // Sync admin-published custom frames from `/api/catalog/sync`
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogSync().then((synced) => {
+      if (!active || !synced?.customFrames) return;
+      registerSyncedCustomFrames(synced.customFrames);
+      setCatalogTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  void catalogTick;
 
   useEffect(() => {
     setPhase('browsing');

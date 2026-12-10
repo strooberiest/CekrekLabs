@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { StickerManifest } from '../types';
+import { fetchCatalogSync } from '../../catalog/catalogSync';
 import { id } from '../../../i18n';
 
 const FAVORITES_KEY = 'cekreklabs:sticker-favorites:v1';
@@ -62,7 +63,53 @@ export const useStickerLibraryStore = create<StickerLibraryState>((set, get) => 
           throw new Error(id.editor.stickers.loader.manifestFailed);
         }
         const json = (await res.json()) as StickerManifest;
-        set({ manifest: json, loading: false, error: null });
+        const synced = await fetchCatalogSync().catch(() => null);
+        if (synced?.customStickers?.length) {
+          const customItems = synced.customStickers.map((cs) => {
+            const catId = `admin-${cs.category.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'umum'}`;
+            return {
+              id: cs.id,
+              src: cs.publicUrl,
+              thumb: cs.publicUrl,
+              w: 512,
+              h: 512,
+              cat: catId,
+              sub: cs.category || 'Umum',
+              tags: [cs.name.toLowerCase(), cs.category.toLowerCase(), 'admin'],
+            };
+          });
+          const existingIds = new Set(json.stickers.map((s) => s.id));
+          const mergedStickers = [
+            ...customItems.filter((ci) => !existingIds.has(ci.id)),
+            ...json.stickers,
+          ];
+          const existingCatIds = new Set(json.categories.map((c) => c.id));
+          const newCats = Array.from(
+            new Map(
+              customItems.map((ci) => [
+                ci.cat,
+                {
+                  id: ci.cat,
+                  name: ci.sub,
+                  tone: 'yellow' as const,
+                  count: customItems.filter((x) => x.cat === ci.cat).length,
+                  subcategories: [{ id: ci.sub, name: ci.sub, count: customItems.filter((x) => x.cat === ci.cat).length }],
+                },
+              ]),
+            ).values(),
+          ).filter((c) => !existingCatIds.has(c.id));
+          set({
+            manifest: {
+              ...json,
+              categories: [...newCats, ...json.categories],
+              stickers: mergedStickers,
+            },
+            loading: false,
+            error: null,
+          });
+        } else {
+          set({ manifest: json, loading: false, error: null });
+        }
       })
       .catch((err) => {
         set({
