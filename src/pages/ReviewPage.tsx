@@ -11,6 +11,7 @@ import {
   EyeOff,
   FlipHorizontal,
   LayoutGrid,
+  Lock,
   Maximize2,
   Minus,
   MoveLeft,
@@ -32,6 +33,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { ComposedFramePreview } from '../components/ComposedFramePreview';
+import { FilterUnlockModal } from '../components/FilterUnlockModal';
 import { BrickButton } from '../components/brick-system';
 import { AdjustTab } from '../features/editor/components/AdjustTab';
 import { FiltersTab } from '../features/editor/components/FiltersTab';
@@ -200,16 +202,11 @@ export const ReviewPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<EditorTabId>('adjust');
   const isFilterAllowed = selectedPackage ? selectedPackage.filterEnabled : true;
-  const visibleEditorTabs = useMemo(
-    () => (isFilterAllowed ? EDITOR_TABS : EDITOR_TABS.filter((t) => t.id !== 'filters')),
-    [isFilterAllowed],
-  );
-
-  useEffect(() => {
-    if (!isFilterAllowed && activeTab === 'filters') {
-      setActiveTab('adjust');
-    }
-  }, [activeTab, isFilterAllowed]);
+  const unlockFilterEntitlement = useSessionStore((s) => s.unlockFilterEntitlement);
+  const [filterUnlockOpen, setFilterUnlockOpen] = useState(false);
+  const [filterUnlockToast, setFilterUnlockToast] = useState<string | null>(null);
+  // Always display all 4 tabs (including Filter with small lock icon for Basic package!)
+  const visibleEditorTabs = EDITOR_TABS;
   const [activeSlot, setActiveSlot] = useState<number>(0);
   const [slotDrawerOpen, setSlotDrawerOpen] = useState(false);
   const [slotDrawerMode, setSlotDrawerMode] = useState<'crop' | 'idol'>('crop');
@@ -628,8 +625,8 @@ export const ReviewPage: React.FC = () => {
   });
 
   const handlePrintPhoto = async () => {
-    // Prevent duplicate print job submission or bypassing unpaid overtime fee
-    if (printSubmittingRef.current || printing || isOvertimePaymentLocked) return;
+    // Prevent duplicate print job submission (overtime payment is settled on /complete)
+    if (printSubmittingRef.current || printing) return;
     if (
       printJob.status === 'preparing' ||
       printJob.status === 'queued' ||
@@ -656,7 +653,7 @@ export const ReviewPage: React.FC = () => {
     });
 
     try {
-      // 1) Render original HD digital photo strip (single strip, native frame resolution)
+      // 1) Render original HD photo strip (native frame resolution)
       const stripCanvas = await composeFrameToCanvas({
         ...buildComposeOptions(),
         renderStickers: true,
@@ -664,30 +661,31 @@ export const ReviewPage: React.FC = () => {
         centerAndTrim: false,
       });
 
+      // 2) Double the strip into a 300 DPI 4R Dual-Strip sheet (1200x1800px) for BOTH printing AND final digital photo
+      const sheet4RCanvas = composeDualStrip4RCanvas(stripCanvas);
+      const sheet4RPng = sheet4RCanvas.toDataURL('image/png');
+
       const digitalBlob = await new Promise<Blob>((resolve, reject) => {
-        stripCanvas.toBlob(
+        sheet4RCanvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error(id.editor.encodePngError))),
           'image/png',
           1,
         );
       });
 
-      // 2) Store final HD artwork internally (zero browser download or print dialog!)
+      // 3) Store final 4R double-strip HD artwork internally for /complete preview & Private QR Gallery
       setExportResult(digitalBlob, null);
 
-      const digitalPng = stripCanvas.toDataURL('image/png');
+      const digitalPng = sheet4RPng;
+      const printSheet4RPng = sheet4RPng;
 
-      // 2b) Prepare lightweight inline email preview & untouched original raw captures separately
-      const framedPreview = createCanvasPreviewJpeg(stripCanvas);
+      // 3b) Prepare lightweight preview & untouched original raw captures separately
+      const framedPreview = createCanvasPreviewJpeg(sheet4RCanvas);
       const originalsPayload = await buildOriginalSessionPhotosPayload(
         photos,
         frame.slots.length,
         captureHistory,
       );
-
-      // 3) Compose two identical strips onto a 300 DPI SUN Crack 'N Share 4R sheet (1200x1800px)
-      const sheet4RCanvas = composeDualStrip4RCanvas(stripCanvas);
-      const printSheet4RPng = sheet4RCanvas.toDataURL('image/png');
 
       const activeSessionId = sessionId;
       setPrintJob({
@@ -697,39 +695,41 @@ export const ReviewPage: React.FC = () => {
         message: id.printStatus.preparingDetail,
       });
 
-      // 4) Dispatch silent print job in background (continues running while customer enters email!)
+      // 4) Dispatch silent print job ONLY when overtime fee is settled (otherwise /complete locks print & QR until paid)
       const activePkg = useSessionStore.getState().selectedPackage;
-      void submitSilentPrintJob({
-        sessionId: activeSessionId,
-        sessionToken: useSessionStore.getState().sessionToken,
-        paymentOrderId: activePkg?.orderId ?? null,
-        paidSessionToken: activePkg?.paidSessionToken ?? null,
-        frameName: frame.name,
-        digitalPng,
-        printSheet4RPng,
-        framedPreview,
-        originals: originalsPayload,
-      })
-        .then((res) => {
-          if (useSessionStore.getState().sessionId !== activeSessionId) return;
-          if (res.sessionToken) {
-            useSessionStore.getState().setSessionToken(res.sessionToken);
-          }
-          useSessionStore.getState().setPrintJob(res.session.printJob);
+      if (!isOvertimePaymentLocked) {
+        void submitSilentPrintJob({
+          sessionId: activeSessionId,
+          sessionToken: useSessionStore.getState().sessionToken,
+          paymentOrderId: activePkg?.orderId ?? null,
+          paidSessionToken: activePkg?.paidSessionToken ?? null,
+          frameName: frame.name,
+          digitalPng,
+          printSheet4RPng,
+          framedPreview,
+          originals: originalsPayload,
         })
-        .catch((err) => {
-          if (useSessionStore.getState().sessionId !== activeSessionId) return;
-          const errMsg = translateCustomerError(
-            err instanceof Error ? err.message : id.editor.printServiceUnavailable,
-            'print',
-          );
-          useSessionStore.getState().setPrintJob({
-            status: 'error',
-            completionConfirmed: false,
-            error: errMsg,
-            message: id.printStatus.errorDetail,
+          .then((res) => {
+            if (useSessionStore.getState().sessionId !== activeSessionId) return;
+            if (res.sessionToken) {
+              useSessionStore.getState().setSessionToken(res.sessionToken);
+            }
+            useSessionStore.getState().setPrintJob(res.session.printJob);
+          })
+          .catch((err) => {
+            if (useSessionStore.getState().sessionId !== activeSessionId) return;
+            const errMsg = translateCustomerError(
+              err instanceof Error ? err.message : id.editor.printServiceUnavailable,
+              'print',
+            );
+            useSessionStore.getState().setPrintJob({
+              status: 'error',
+              completionConfirmed: false,
+              error: errMsg,
+              message: id.printStatus.errorDetail,
+            });
           });
-        });
+      }
 
       // 4b) Start independent background HD MP4 Live Photo processing (cekreklabs-live-raw.mp4 + cekreklabs-live-framed.mp4; never delays printing!)
       void startBackgroundLiveVideoJob({
@@ -1534,6 +1534,7 @@ export const ReviewPage: React.FC = () => {
           >
             {visibleEditorTabs.map((tab) => {
               const isActive = activeTab === tab.id;
+              const isLockedFilterTab = tab.id === 'filters' && !isFilterAllowed;
               return (
                 <BrickButton
                   key={tab.id}
@@ -1544,7 +1545,19 @@ export const ReviewPage: React.FC = () => {
                   studCount={2}
                   studRows={1}
                   size="sm"
-                  icon={tab.icon}
+                  icon={
+                    isLockedFilterTab ? (
+                      <span className="inline-flex items-center gap-1">
+                        {tab.icon}
+                        <Lock
+                          data-testid="filter-tab-lock-icon"
+                          className="h-3 w-3 text-[#FFCC13]"
+                        />
+                      </span>
+                    ) : (
+                      tab.icon
+                    )
+                  }
                   onClick={() => setActiveTab(tab.id)}
                   className="w-full"
                 />
@@ -1578,16 +1591,29 @@ export const ReviewPage: React.FC = () => {
               />
             )}
 
-            {isFilterAllowed && activeTab === 'filters' && (
-              <FiltersTab
-                scope={filterScope}
-                activeSlot={safeActiveSlot}
-                selected={shownFilterId}
-                intensity={shownIntensity}
-                onScopeChange={setFilterScope}
-                onSelect={handleSelectFilter}
-                onIntensityChange={handleIntensityChange}
-              />
+            {activeTab === 'filters' && (
+              <div className="space-y-2.5">
+                {filterUnlockToast && (
+                  <div
+                    role="status"
+                    data-testid="filter-unlocked-toast"
+                    className="bg-[#219B20] px-3 py-2 text-center text-xs font-extrabold uppercase tracking-wider text-white shadow"
+                  >
+                    {filterUnlockToast}
+                  </div>
+                )}
+                <FiltersTab
+                  scope={filterScope}
+                  activeSlot={safeActiveSlot}
+                  selected={shownFilterId}
+                  intensity={shownIntensity}
+                  onScopeChange={setFilterScope}
+                  onSelect={handleSelectFilter}
+                  onIntensityChange={handleIntensityChange}
+                  locked={!isFilterAllowed}
+                  onUnlockClick={() => setFilterUnlockOpen(true)}
+                />
+              </div>
             )}
 
             {activeTab === 'frames' && (
@@ -1634,21 +1660,19 @@ export const ReviewPage: React.FC = () => {
             )}
           </div>
 
-          {/* Sticky Always-Visible Single PRINT PHOTO Brick Button (locked until overtime fee is paid) */}
+          {/* Sticky Always-Visible Single PRINT PHOTO Brick Button (stops timer & proceeds to final stage where unpaid overtime is settled) */}
           <div className="flex shrink-0 items-center border-t border-[#FFF9EB]/15 bg-[#044369] p-3.5 shadow-[0_-8px_20px_rgba(3,24,42,0.3)]">
             <BrickButton
               label={
-                isOvertimePaymentLocked
-                  ? 'Lunasi Biaya Tambahan Rp5.000'
-                  : printing
-                    ? id.editor.preparingPrintCta
-                    : id.editor.printPhotoCta
+                printing
+                  ? id.editor.preparingPrintCta
+                  : id.editor.printPhotoCta
               }
-              color={isOvertimePaymentLocked ? 'red' : 'green'}
+              color="green"
               studCount={6}
               studRows={2}
               size="md"
-              disabled={printing || isOvertimePaymentLocked}
+              disabled={printing}
               icon={<Printer className="h-5 w-5" />}
               className="w-full"
               onClick={() => void handlePrintPhoto()}
@@ -1656,6 +1680,24 @@ export const ReviewPage: React.FC = () => {
           </div>
         </section>
       </div>
+
+      {/* Optional Rp5.000 Filter Upgrade Modal (QRIS + CASH) for Basic Package */}
+      {selectedPackage?.orderId && selectedPackage?.paidSessionToken && (
+        <FilterUnlockModal
+          open={filterUnlockOpen}
+          sessionId={sessionId}
+          parentOrderId={selectedPackage.orderId}
+          paidSessionToken={selectedPackage.paidSessionToken}
+          onClose={() => setFilterUnlockOpen(false)}
+          onUnlocked={() => {
+            unlockFilterEntitlement();
+            setFilterUnlockOpen(false);
+            setActiveTab('filters');
+            setFilterUnlockToast('Semua filter berhasil dibuka!');
+            window.setTimeout(() => setFilterUnlockToast(null), 5000);
+          }}
+        />
+      )}
     </main>
   );
 };

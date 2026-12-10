@@ -2,11 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  Banknote,
   CheckCircle2,
   Clock,
+  Delete,
   Loader2,
+  QrCode,
   RefreshCw,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { BrickButton, BrickStud, getBrickColorSpec } from './brick-system';
 import {
@@ -16,8 +20,10 @@ import {
 } from '../features/packages/packages';
 import {
   createOrResumeOvertimeOrder,
+  operatorConfirmCashOvertime,
   operatorWaiveOvertimeFee,
   pollOvertimeOrderStatus,
+  redeemCashPaymentCode,
   type PublicPaymentOrder,
 } from '../features/payments/paymentApi';
 import { useSessionStore } from '../state/session';
@@ -25,8 +31,10 @@ import { useSessionStore } from '../state/session';
 interface OvertimePaymentModalProps {
   orderId: string;
   paidSessionToken: string;
+  sessionId?: string | null;
   overtimeFee?: number;
   totalUsageSeconds: number;
+  onClose?: () => void;
   onSettled?: (status: 'paid' | 'waived') => void;
 }
 
@@ -40,11 +48,19 @@ interface OvertimePaymentModalProps {
 export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
   orderId,
   paidSessionToken,
+  sessionId,
   overtimeFee = OVERTIME_FEE_IDR,
   totalUsageSeconds,
+  onClose,
   onSettled,
 }) => {
   const setOvertimePaymentState = useSessionStore((s) => s.setOvertimePaymentState);
+  const storeSessionId = useSessionStore((s) => s.sessionId);
+  const effectiveSessionId = sessionId || storeSessionId;
+
+  const [paymentTab, setPaymentTab] = useState<'QRIS' | 'CASH'>('QRIS');
+  const [cashCode, setCashCode] = useState('');
+  const [cashBusy, setCashBusy] = useState(false);
 
   const [otOrder, setOtOrder] = useState<PublicPaymentOrder | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -201,8 +217,27 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
     return () => window.clearInterval(t);
   }, [checkStatus, otOrder?.orderId, settledStatus]);
 
-  const handleOperatorWaive = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOperatorCashOvertime = async () => {
+    if (!operatorPin.trim() || operatorBusy) return;
+    setOperatorBusy(true);
+    setOperatorError(null);
+    try {
+      await operatorConfirmCashOvertime({
+        operatorPin: operatorPin.trim(),
+        orderId,
+        reason: operatorReason.trim() || 'Pembayaran overtime tunai Rp5.000 dikonfirmasi petugas',
+      });
+      handleSettled('paid', otOrder?.orderId ?? null);
+    } catch (err) {
+      setOperatorError(
+        err instanceof Error ? err.message : 'PIN petugas tidak valid.',
+      );
+    } finally {
+      setOperatorBusy(false);
+    }
+  };
+
+  const handleOperatorWaive = async () => {
     if (!operatorPin.trim() || operatorBusy) return;
     setOperatorBusy(true);
     setOperatorError(null);
@@ -279,9 +314,19 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
             >
               WAKTU SESI TERLEWATI
             </h2>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Tutup modal sementara"
+                className="absolute right-3 top-3 bg-black/25 p-1 text-white hover:bg-black/40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
           <p className="mt-1 text-xs font-bold text-[#FFE8E7] sm:text-sm">
-            Kamu telah melewati batas toleransi waktu sesi.
+            Kamu telah menggunakan waktu lebih dari batas toleransi sesi.
           </p>
         </div>
 
@@ -312,17 +357,55 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                   data-testid="overtime-fee-label"
                   className="font-display text-lg font-extrabold text-[#FFCC13] sm:text-xl"
                 >
-                  Biaya tambahan waktu {formatPackagePriceIdr(otOrder?.amount ?? overtimeFee)}
+                  Biaya tambahan: {formatPackagePriceIdr(otOrder?.amount ?? overtimeFee)}
                 </div>
-                <div className="flex items-center justify-center gap-2 text-xs font-bold text-[#D8EEFF]">
-                  <Clock className="h-3.5 w-3.5 text-[#FFE673]" aria-hidden="true" />
-                  <span>
-                    Total waktu penggunaan:{' '}
-                    <strong className="font-mono text-[#FFE673]">
-                      {formatRemainingSeconds(totalUsageSeconds)}
-                    </strong>
+                <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-bold text-[#D8EEFF]">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 text-[#FFE673]" aria-hidden="true" />
+                    <span>
+                      Total durasi:{' '}
+                      <strong className="font-mono text-[#FFE673]">
+                        {formatRemainingSeconds(totalUsageSeconds)}
+                      </strong>
+                    </span>
                   </span>
                 </div>
+              </div>
+
+              {/* Payment Method Tabs: QRIS vs CASH 6-Digit Overtime Code */}
+              <div className="grid w-full grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="overtime-tab-qris"
+                  onClick={() => {
+                    setPaymentTab('QRIS');
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 border-b-4 py-2 text-xs font-black uppercase ${
+                    paymentTab === 'QRIS'
+                      ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                      : 'border-[#042338] bg-[#043C5E] text-[#CBE6FA]'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>QRIS</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="overtime-tab-cash"
+                  onClick={() => {
+                    setPaymentTab('CASH');
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 border-b-4 py-2 text-xs font-black uppercase ${
+                    paymentTab === 'CASH'
+                      ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                      : 'border-[#042338] bg-[#043C5E] text-[#CBE6FA]'
+                  }`}
+                >
+                  <Banknote className="h-4 w-4" />
+                  <span>CASH (Kode 6 Digit)</span>
+                </button>
               </div>
 
               {error && (
@@ -334,8 +417,86 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                 </div>
               )}
 
-              {/* Dynamic QRIS Stage */}
-              {loading ? (
+              {paymentTab === 'CASH' ? (
+                <div className="flex w-full flex-col items-center gap-2.5 bg-[#043C5E] p-3.5">
+                  <p className="text-xs text-[#CBE6FA]">
+                    Bayar tunai <strong>{formatPackagePriceIdr(overtimeFee)}</strong> ke petugas lalu
+                    masukkan kode overtime 6 digit untuk sesi{' '}
+                    <span className="font-mono text-[#FFE673]">{effectiveSessionId}</span>.
+                  </p>
+                  <div className="grid w-full grid-cols-6 gap-1.5">
+                    {[0, 1, 2, 3, 4, 5].map((i) => (
+                      <div
+                        key={i}
+                        className="flex h-11 items-center justify-center border-2 border-[#1E5C85] bg-[#062236] font-mono text-lg font-black text-[#FFCC13]"
+                      >
+                        {cashCode[i] ?? '•'}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid w-full grid-cols-3 gap-1.5">
+                    {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setCashCode((p) => (p.length < 6 ? p + d : p))}
+                        className="h-9 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D]"
+                      >
+                        {d}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setCashCode('')}
+                      className="h-9 bg-[#C9221F] text-[11px] font-black uppercase text-white"
+                    >
+                      Hapus
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCashCode((p) => (p.length < 6 ? p + '0' : p))}
+                      className="h-9 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D]"
+                    >
+                      0
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCashCode((p) => p.slice(0, -1))}
+                      aria-label="Hapus digit"
+                      className="flex h-9 items-center justify-center bg-[#082F4A] text-white"
+                    >
+                      <Delete className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <BrickButton
+                    label={cashBusy ? 'MEMVERIFIKASI...' : 'VERIFIKASI KODE OVERTIME'}
+                    color="yellow"
+                    studCount={4}
+                    studRows={1}
+                    size="sm"
+                    className="w-full"
+                    disabled={cashBusy || cashCode.length !== 6}
+                    onClick={async () => {
+                      setCashBusy(true);
+                      setError(null);
+                      try {
+                        await redeemCashPaymentCode({
+                          code: cashCode,
+                          packageId: 'OVERTIME',
+                          sessionId: effectiveSessionId,
+                        });
+                        handleSettled('paid', otOrder?.orderId ?? null);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Kode overtime tidak valid.',
+                        );
+                      } finally {
+                        setCashBusy(false);
+                      }
+                    }}
+                  />
+                </div>
+              ) : loading ? (
                 <div className="flex flex-col items-center gap-2 py-8">
                   <Loader2 className="h-8 w-8 animate-spin text-[#FFCC13]" />
                   <p className="text-xs font-bold text-[#D8EEFF]">
@@ -431,15 +592,14 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                 </button>
               </div>
 
-              {/* PIN-Authenticated Operator Waiver Panel */}
+              {/* PIN-Authenticated Operator Overtime Assistance Panel (Cash Rp5.000 / Waive / Back to QRIS) */}
               {operatorOpen && (
-                <form
-                  onSubmit={(e) => void handleOperatorWaive(e)}
+                <div
                   data-testid="overtime-operator-waive-form"
                   className="flex w-full flex-col gap-2.5 border-t border-white/15 bg-[#043C5E] p-3.5 text-left"
                 >
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFE673]">
-                    Pembebasan Biaya Overtime (Khusus Petugas)
+                    Bantuan Petugas — Biaya Tambahan Overtime
                   </div>
                   <input
                     type="password"
@@ -454,8 +614,8 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                     type="text"
                     value={operatorReason}
                     onChange={(e) => setOperatorReason(e.target.value)}
-                    placeholder="Alasan pembebasan (opsional, dicatat di audit log)"
-                    aria-label="Alasan pembebasan"
+                    placeholder="Catatan petugas (opsional, dicatat di audit log)"
+                    aria-label="Catatan petugas"
                     className="w-full border-0 bg-[#062438] px-3 py-2 text-xs font-bold text-white placeholder:text-[#8BBAD9]"
                   />
                   {operatorError && (
@@ -463,16 +623,45 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                       {operatorError}
                     </p>
                   )}
-                  <BrickButton
-                    type="submit"
-                    label={operatorBusy ? 'MEMVERIFIKASI...' : 'BEBASKAN BIAYA OVERTIME'}
-                    color="yellow"
-                    studCount={3}
-                    studRows={1}
-                    size="xs"
-                    disabled={operatorBusy || !operatorPin.trim()}
-                  />
-                </form>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <BrickButton
+                      testId="overtime-cash-confirm-btn"
+                      label={operatorBusy ? 'PROSES...' : `TUNAI ${formatPackagePriceIdr(overtimeFee)}`}
+                      color="yellow"
+                      studCount={2}
+                      studRows={1}
+                      size="xs"
+                      disabled={operatorBusy || !operatorPin.trim()}
+                      onClick={() => void handleOperatorCashOvertime()}
+                      className="w-full"
+                    />
+                    <BrickButton
+                      testId="overtime-waive-confirm-btn"
+                      label="BEBASKAN"
+                      color="green"
+                      studCount={2}
+                      studRows={1}
+                      size="xs"
+                      disabled={operatorBusy || !operatorPin.trim()}
+                      onClick={() => void handleOperatorWaive()}
+                      className="w-full"
+                    />
+                    <BrickButton
+                      testId="overtime-back-qris-btn"
+                      label="KEMBALI"
+                      color="red"
+                      studCount={2}
+                      studRows={1}
+                      size="xs"
+                      disabled={operatorBusy}
+                      onClick={() => {
+                        setOperatorOpen(false);
+                        setOperatorError(null);
+                      }}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
               )}
             </>
           )}

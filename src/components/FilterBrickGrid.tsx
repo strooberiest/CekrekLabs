@@ -9,6 +9,8 @@ interface FilterBrickGridProps {
   onIntensityChange?: (intensity: number) => void;
   sampleImageUrl?: string | null;
   headerActions?: React.ReactNode;
+  locked?: boolean;
+  onUnlockClick?: () => void;
 }
 
 /**
@@ -21,6 +23,8 @@ export const FilterBrickGrid: React.FC<FilterBrickGridProps> = ({
   onSelect,
   onIntensityChange = () => undefined,
   headerActions,
+  locked = false,
+  onUnlockClick,
 }) => {
   return (
     <FilterGallery
@@ -29,6 +33,8 @@ export const FilterBrickGrid: React.FC<FilterBrickGridProps> = ({
       onSelect={onSelect}
       onIntensityChange={onIntensityChange}
       headerActions={headerActions}
+      locked={locked}
+      onUnlockClick={onUnlockClick}
     />
   );
 };

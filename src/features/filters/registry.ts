@@ -11,8 +11,17 @@ export interface FilterCategoryMeta {
   brickTone: BrickTone;
 }
 
+export const DEFAULT_FEATURED_FILTER_IDS: PhotoFilterId[] = [
+  'bw',
+  'vintage',
+  'sepia',
+  'old-photo',
+  'pastel',
+];
+
 export const FILTER_CATEGORIES: FilterCategoryMeta[] = [
-  { id: 'all', label: 'All', brickTone: 'yellow' },
+  { id: 'featured', label: 'Paling Populer', brickTone: 'yellow' },
+  { id: 'all', label: 'All', brickTone: 'blue' },
   { id: 'monochrome', label: 'Monochrome', brickTone: 'purple' },
   { id: 'vintage', label: 'Vintage & Analog', brickTone: 'orange' },
   { id: 'color', label: 'Color & Mood', brickTone: 'red' },
@@ -1545,7 +1554,19 @@ export function getFilterById(id: PhotoFilterId | string | null | undefined): Fi
   return FILTER_MAP.get(id as PhotoFilterId) ?? FILTER_REGISTRY[0];
 }
 
-export function getFiltersByCategory(category: FilterCategoryId): FilterRegistryEntry[] {
+export function getFiltersByCategory(
+  category: FilterCategoryId,
+  featuredIds: PhotoFilterId[] = DEFAULT_FEATURED_FILTER_IDS,
+): FilterRegistryEntry[] {
+  if (category === 'featured') {
+    const ids = featuredIds.length > 0 ? featuredIds : DEFAULT_FEATURED_FILTER_IDS;
+    const ordered: FilterRegistryEntry[] = [];
+    for (const id of ids) {
+      const entry = FILTER_MAP.get(id);
+      if (entry) ordered.push(entry);
+    }
+    return ordered;
+  }
   if (category === 'all') return FILTER_REGISTRY;
   return FILTER_REGISTRY.filter((entry) => entry.id === 'normal' || entry.category === category);
 }
@@ -1553,8 +1574,9 @@ export function getFiltersByCategory(category: FilterCategoryId): FilterRegistry
 export function searchFilters(
   query: string,
   category: FilterCategoryId = 'all',
+  featuredIds?: PhotoFilterId[],
 ): FilterRegistryEntry[] {
-  const pool = getFiltersByCategory(category);
+  const pool = getFiltersByCategory(category, featuredIds);
   const q = query.trim().toLowerCase();
   if (!q) return pool;
   return pool.filter((entry) => {

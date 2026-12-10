@@ -146,9 +146,15 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(useSessionStore.getState().timerSeconds).toBe(5);
     expect(useSessionStore.getState().livePhotoEnabled).toBe(true);
 
-    // Mirror toggle inside overlay toolbar
-    const mirrorBtn = screen.getByRole('button', { name: /mirror aktif/i });
+    // Default camera orientation MUST be non-mirror (mirror: false, no scaleX(-1) on live video)
+    expect(useSessionStore.getState().mirror).toBe(false);
+    const liveVideo = document.querySelector('video');
+    expect(liveVideo).toBeTruthy();
+    expect(liveVideo?.style.transform).toBe('');
+    const mirrorBtn = screen.getByRole('button', { name: /mirror nonaktif/i });
     fireEvent.click(mirrorBtn);
+    expect(useSessionStore.getState().mirror).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /mirror aktif/i }));
     expect(useSessionStore.getState().mirror).toBe(false);
 
     // Live frame progress follows frame slot count dynamically (blue-basic has 3 slots)

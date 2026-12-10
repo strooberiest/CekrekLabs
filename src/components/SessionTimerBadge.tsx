@@ -2,12 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { BellRing, Clock, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { BrickStud, getBrickColorSpec, type BrickTone } from './brick-system';
-import { OvertimePaymentModal } from './OvertimePaymentModal';
 import {
   computeSignedRemainingSeconds,
   formatRemainingSeconds,
-  OVERTIME_FEE_IDR,
-  OVERTIME_PAYMENT_THRESHOLD_SECONDS,
   OVERTIME_WARNING_SECONDS,
 } from '../features/packages/packages';
 import { useSessionStore } from '../state/session';
@@ -33,7 +30,6 @@ function isSessionTimerRoute(pathname: string): boolean {
 export const SessionTimerBadge: React.FC = () => {
   const location = useLocation();
   const selectedPackage = useSessionStore((s) => s.selectedPackage);
-  const phase = useSessionStore((s) => s.phase);
   const [now, setNow] = useState(() => Date.now());
   const [fiveMinToastVisible, setFiveMinToastVisible] = useState(false);
   const warnedSessionKeyRef = useRef<string | null>(null);
@@ -80,9 +76,6 @@ export const SessionTimerBadge: React.FC = () => {
   }
 
   const warningSec = selectedPackage.overtimeWarningSeconds ?? OVERTIME_WARNING_SECONDS;
-  const thresholdSec =
-    selectedPackage.overtimePaymentThresholdSeconds ?? OVERTIME_PAYMENT_THRESHOLD_SECONDS;
-  const overtimeFee = selectedPackage.overtimeFee ?? OVERTIME_FEE_IDR;
   const overtimeSettled =
     selectedPackage.overtimePaymentStatus === 'paid' ||
     selectedPackage.overtimePaymentStatus === 'waived';
@@ -90,30 +83,9 @@ export const SessionTimerBadge: React.FC = () => {
   const isOvertime = signedRemainingSec < 0;
   const overtimeElapsedSec = isOvertime ? Math.abs(signedRemainingSec) : 0;
 
-  // Red vignette warning starts at -02:00 (120s overtime), ramps smoothly from 0.22 -> 0.54, stops once paid/waived
+  // Non-blocking overtime: thin 4-edge full-viewport red vignette starts at -02:00 (120s overtime),
+  // never pops up payment modal mid-session, stops once overtime is paid/waived or session completes.
   const showRedVignette = !overtimeSettled && overtimeElapsedSec >= warningSec;
-  const vignetteProgress = showRedVignette
-    ? Math.min(1, (overtimeElapsedSec - warningSec) / Math.max(1, thresholdSec - warningSec))
-    : 0;
-  const vignetteEdgeAlpha = (0.24 + vignetteProgress * 0.3).toFixed(3);
-  const vignetteMidAlpha = (0.08 + vignetteProgress * 0.12).toFixed(3);
-
-  // Automatic overtime QRIS modal triggers past -05:00 (> 300s overtime = > 15 min total)
-  // Safely defers while a countdown/shot is actively in progress!
-  const isCaptureInProgress =
-    phase === 'countdown' || phase === 'capturing' || phase === 'betweenShots';
-  const showOvertimeModal = Boolean(
-    !overtimeSettled &&
-      overtimeElapsedSec > thresholdSec &&
-      !isCaptureInProgress &&
-      selectedPackage.orderId &&
-      selectedPackage.paidSessionToken,
-  );
-
-  const totalUsageSeconds = Math.max(
-    0,
-    Math.floor((now - selectedPackage.selectedAt) / 1000),
-  );
 
   const isRed = signedRemainingSec <= 60;
   const isOrange = !isRed && signedRemainingSec <= 180;
@@ -124,15 +96,18 @@ export const SessionTimerBadge: React.FC = () => {
 
   return (
     <>
-      {/* Full-Viewport Red Vignette Warning Overlay (starts at -02:00, pointer-events: none, UI-only) */}
+      {/* Full-Viewport Thin 4-Edge Red Vignette Warning Overlay (starts at -02:00, pointer-events: none, UI-only) */}
       {showRedVignette && (
         <div
           aria-hidden="true"
           data-testid="overtime-red-vignette"
-          data-vignette-intensity={vignetteEdgeAlpha}
+          data-vignette-intensity="0.45"
           style={{
-            background: `radial-gradient(ellipse at center, rgba(229, 36, 32, 0) 48%, rgba(229, 36, 32, ${vignetteMidAlpha}) 78%, rgba(198, 29, 26, ${vignetteEdgeAlpha}) 100%)`,
-            transition: 'opacity 700ms ease, background 700ms ease',
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            boxShadow: 'inset 0 0 24px 6px rgba(255, 0, 0, 0.45)',
+            transition: 'opacity 700ms ease',
           }}
           className="pointer-events-none fixed inset-0 z-40"
         />
@@ -219,16 +194,6 @@ export const SessionTimerBadge: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* Automatic Overtime Payment Modal (opens past -05:00 / >15 min total, safely waits for active capture) */}
-      {showOvertimeModal && selectedPackage.orderId && selectedPackage.paidSessionToken && (
-        <OvertimePaymentModal
-          orderId={selectedPackage.orderId}
-          paidSessionToken={selectedPackage.paidSessionToken}
-          overtimeFee={overtimeFee}
-          totalUsageSeconds={totalUsageSeconds}
-        />
-      )}
     </>
   );
 };

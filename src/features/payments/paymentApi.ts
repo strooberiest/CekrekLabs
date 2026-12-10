@@ -276,6 +276,7 @@ export async function verifyPaidSessionOnBackend(params: {
   paymentEnabled: boolean;
   valid: boolean;
   reason?: string;
+  transientError?: boolean;
   session?: VerifiedBackendSessionInfo;
 }> {
   const headers: Record<string, string> = {};
@@ -294,12 +295,13 @@ export async function verifyPaidSessionOnBackend(params: {
     session?: VerifiedBackendSessionInfo;
   };
   if (!res.ok) {
-    return { paymentEnabled: true, valid: false, reason: 'http_error' };
+    return { paymentEnabled: true, valid: false, reason: 'http_error', transientError: true };
   }
   return {
     paymentEnabled: Boolean(data.paymentEnabled),
     valid: Boolean(data.valid),
     reason: data.reason,
+    transientError: false,
     session: data.session,
   };
 }
@@ -352,6 +354,15 @@ export interface OperatorRevenueSummary {
   totalRevenue: number;
   paidPackageCount: number;
   paidOvertimeCount: number;
+  qrisPackageRevenue?: number;
+  qrisPackageCount?: number;
+  cashPackageRevenue?: number;
+  cashPackageCount?: number;
+  complimentaryCount?: number;
+  qrisOvertimeRevenue?: number;
+  qrisOvertimeCount?: number;
+  cashOvertimeRevenue?: number;
+  cashOvertimeCount?: number;
   waivedOvertimeCount: number;
 }
 
@@ -361,17 +372,22 @@ export interface OperatorAuditLogEntry {
   orderId?: string;
   externalId?: string;
   sessionId?: string | null;
+  paymentMethod?: string;
+  amount?: number;
   amountWaived?: number;
+  operatorLabel?: string;
   reason?: string;
 }
 
 export interface OperatorRecoverOrderSummary {
   orderId: string;
   externalId: string;
-  fintarTransactionId: string;
+  fintarTransactionId: string | null;
   packageId: PackageId;
   amount: number;
-  status: PublicOrderStatus;
+  paymentMethod?: 'QRIS' | 'CASH' | 'COMPLIMENTARY';
+  operatorLabel?: string | null;
+  status: PublicOrderStatus | 'cash_paid' | 'complimentary';
   sessionConsumed: boolean;
   latePaidNeedsRecovery: boolean;
   customerName: string;
@@ -385,6 +401,7 @@ export interface OperatorRecoverOrderSummary {
   sessionEndedAt?: number | null;
   isOvertime?: boolean;
   overtimePaymentStatus?: OvertimePaymentStatus;
+  overtimePaymentMethod?: 'QRIS' | 'CASH' | null;
   overtimeRequired?: boolean;
   overtimeFee?: number;
   overtimePaidAmount?: number;
@@ -466,6 +483,73 @@ export async function pollOvertimeOrderStatus(params: {
     overtimeStatus: data.overtimeStatus ?? data.order.status,
     order: data.order,
   };
+}
+
+export async function operatorActivateManualSession(params: {
+  operatorPin: string;
+  packageId: PackageId;
+  paymentMethod: 'CASH' | 'COMPLIMENTARY';
+  previousOrderId?: string | null;
+  operatorLabel?: string;
+  note?: string;
+}): Promise<{
+  reusedPaidQris: boolean;
+  paymentMethod: 'CASH' | 'COMPLIMENTARY';
+  amount: number;
+  unlockedSession: ActivatePaidSessionPayload;
+}> {
+  const res = await fetch('/api/payments/operator/recover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      operatorPin: params.operatorPin,
+      action: 'manual_activate',
+      packageId: params.packageId,
+      paymentMethod: params.paymentMethod,
+      previousOrderId: params.previousOrderId ?? null,
+      operatorLabel: params.operatorLabel || 'Petugas Booth',
+      note: params.note || '',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    reusedPaidQris?: boolean;
+    paymentMethod?: 'CASH' | 'COMPLIMENTARY';
+    amount?: number;
+    unlockedSession?: ActivatePaidSessionPayload;
+    error?: string;
+  };
+  if (!res.ok || !data.unlockedSession) {
+    throw new Error(data.error || 'Gagal membuka sesi manual.');
+  }
+  return {
+    reusedPaidQris: Boolean(data.reusedPaidQris),
+    paymentMethod: data.paymentMethod ?? params.paymentMethod,
+    amount: Number(data.amount ?? 0),
+    unlockedSession: data.unlockedSession,
+  };
+}
+
+export async function operatorConfirmCashOvertime(params: {
+  operatorPin: string;
+  orderId: string;
+  operatorLabel?: string;
+  reason?: string;
+}): Promise<void> {
+  const res = await fetch('/api/payments/operator/recover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      operatorPin: params.operatorPin,
+      action: 'cash_overtime',
+      orderId: params.orderId,
+      operatorLabel: params.operatorLabel || 'Petugas Booth',
+      reason: params.reason || 'Pembayaran overtime tunai Rp5.000 dikonfirmasi petugas',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal mengonfirmasi pembayaran overtime tunai.');
+  }
 }
 
 export async function operatorWaiveOvertimeFee(params: {
@@ -565,4 +649,74 @@ export async function operatorUnlockPaidOrder(params: {
     unlockedSession: data.unlockedSession,
     order: data.order,
   };
+}
+
+export interface RedeemCashCodeResponse {
+  ok: boolean;
+  type?: 'SESSION' | 'OVERTIME';
+  order?: PublicPaymentOrder;
+  unlockedSession?: ActivatePaidSessionPayload;
+  sessionId?: string;
+  overtimeFeeStatus?: string;
+  transactionId?: string;
+  error?: string;
+}
+
+export async function redeemCashPaymentCode(params: {
+  code: string;
+  packageId: 'BASIC' | 'PREMIUM' | 'OVERTIME' | 'FILTER_UPGRADE';
+  sessionId?: string | null;
+  previousOrderId?: string | null;
+}): Promise<RedeemCashCodeResponse> {
+  const res = await fetch('/api/payments/cash/redeem', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      code: params.code.replace(/\D+/g, ''),
+      packageId: params.packageId,
+      sessionId: params.sessionId || null,
+      previousOrderId: params.previousOrderId || null,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as RedeemCashCodeResponse;
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Kode pembayaran tidak valid.');
+  }
+  return data;
+}
+
+export async function createOrResumeFilterUpgradeOrder(params: {
+  parentOrderId: string;
+  paidSessionToken: string;
+  replaceExpired?: boolean;
+}): Promise<{
+  alreadyUnlocked?: boolean;
+  reusedPendingOrder?: boolean;
+  orderAccessToken?: string;
+  order?: PublicPaymentOrder;
+}> {
+  const res = await fetch('/api/payments/filter-upgrade/orders', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Payment-Order-Id': params.parentOrderId,
+      'X-Payment-Session-Token': params.paidSessionToken,
+    },
+    body: JSON.stringify({
+      parentOrderId: params.parentOrderId,
+      paidSessionToken: params.paidSessionToken,
+      replaceExpired: Boolean(params.replaceExpired),
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    alreadyUnlocked?: boolean;
+    reusedPendingOrder?: boolean;
+    orderAccessToken?: string;
+    order?: PublicPaymentOrder;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal membuat QRIS upgrade filter.');
+  }
+  return data;
 }

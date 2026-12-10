@@ -34,6 +34,7 @@ import { findMemberByIds } from '../features/idols/services/idolManifest';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import { isIdolOverlayActive } from '../features/idols/utils/poseAssignment';
 import { areAllSlotsFilled, useSessionStore } from '../state/session';
+import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { playBrickSnap, playCountdownTick, playShutterSound } from '../utils/sound';
 import type { CapturedPhoto } from '../types/frame';
 import { id } from '../i18n';
@@ -191,6 +192,20 @@ export const BoothPage: React.FC = () => {
     }
     setPhase(isReady ? 'ready' : 'setup');
   }, [frame, isReady, navigate, setPhase]);
+
+  // Sync default camera mirror orientation from Admin Camera Settings (`/api/catalog/sync`)
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogSync().then((synced) => {
+      if (!active || !synced?.publicSettings) return;
+      if (typeof synced.publicSettings.cameraMirrorEnabled === 'boolean') {
+        setMirror(synced.publicSettings.cameraMirrorEnabled);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [setMirror]);
 
   // Auto-attempt camera activation upon entering /booth
   useEffect(() => {
@@ -1047,6 +1062,9 @@ export const BoothPage: React.FC = () => {
                     data-testid="shot-confirmation-preview"
                     src={pendingCapture.photo.dataUrl}
                     alt={`Pratinjau Foto ${pendingCapture.slotIndex + 1} dari ${totalSlots}`}
+                    style={{
+                      transform: pendingCapture.photo.mirrored ? 'scaleX(-1)' : undefined,
+                    }}
                     className="max-h-full max-w-full border-2 border-white/25 object-contain shadow-[0_14px_32px_rgba(0,0,0,0.55)]"
                   />
                 </div>

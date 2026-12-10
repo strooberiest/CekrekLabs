@@ -99,6 +99,58 @@ export function findGalleryBySessionId(sessionId) {
   return null;
 }
 
+export function listAllGalleriesMetadata() {
+  if (!fs.existsSync(GALLERIES_DIR)) return [];
+  const now = Date.now();
+  const out = [];
+  for (const file of fs.readdirSync(GALLERIES_DIR)) {
+    if (!file.endsWith('.json')) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(GALLERIES_DIR, file), 'utf8'));
+      if (!parsed || !parsed.tokenHash) continue;
+      const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
+      const totalBytes = assets.reduce((sum, a) => sum + (Number(a.sizeBytes) || 0), 0);
+      const isExpired = parsed.expiresAt && now >= Number(parsed.expiresAt);
+      out.push({
+        tokenHash: parsed.tokenHash,
+        sessionId: parsed.sessionId,
+        createdAt: Number(parsed.createdAt || 0),
+        completedAt: Number(parsed.completedAt || parsed.createdAt || 0),
+        expiresAt: Number(parsed.expiresAt || 0),
+        fileCount: assets.length,
+        totalBytes,
+        uploadStatus: parsed.uploadStatus || 'ready',
+        galleryStatus: isExpired ? 'expired' : parsed.galleryStatus || 'active',
+        autoDeleteScheduled: true,
+      });
+    } catch {
+      // ignore corrupt gallery record
+    }
+  }
+  out.sort((a, b) => b.createdAt - a.createdAt);
+  return out;
+}
+
+export function deleteGalleryPhysicallyByTokenHash(tokenHash) {
+  if (!tokenHash || !/^[a-f0-9]{16,128}$/i.test(String(tokenHash))) return false;
+  const recordPath = getGalleryRecordPath(tokenHash);
+  if (!fs.existsSync(recordPath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+    const assetsDir = parsed?.assetsDir;
+    if (assetsDir && fs.existsSync(assetsDir)) {
+      fs.rmSync(assetsDir, { recursive: true, force: true });
+    }
+    if (parsed?.zipPath && fs.existsSync(parsed.zipPath)) {
+      fs.rmSync(parsed.zipPath, { force: true });
+    }
+  } catch {
+    // best-effort cleanup
+  }
+  fs.rmSync(recordPath, { force: true });
+  return true;
+}
+
 export function getGalleryConfig() {
   syncServerEnvIfChanged();
   const retentionDays = Math.max(1, Number(process.env.GALLERY_RETENTION_DAYS || 7));

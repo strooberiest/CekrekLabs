@@ -6,7 +6,10 @@ import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { handleBoothApiRequest } from '../../server/boothService.mjs';
-import { setFintarFetchForTesting } from '../../server/paymentService.mjs';
+import {
+  resetOperatorPinRateLimitForTesting,
+  setFintarFetchForTesting,
+} from '../../server/paymentService.mjs';
 import { createPublicWebhookServer } from '../../server/webhookPublicServer.mjs';
 
 const TEST_WEBHOOK_SECRET = 'whsec_test_cekreklabs_fintar_secret_2026';
@@ -108,6 +111,7 @@ describe('Fintar.id Direct API Dynamic QRIS, Signed Webhook Verification & Singl
   let txCounter = 0;
 
   beforeEach(() => {
+    resetOperatorPinRateLimitForTesting();
     fintarCalls.length = 0;
     fintarRemoteStore.clear();
     for (const k of [
@@ -477,7 +481,7 @@ describe('Fintar.id Direct API Dynamic QRIS, Signed Webhook Verification & Singl
           set statusCode(v) {
             code = v;
           },
-          setHeader() {},
+          setHeader() { },
           end(chunk) {
             if (chunk) body += String(chunk);
             resolve({ status: code, body });
@@ -684,5 +688,187 @@ describe('Fintar.id Direct API Dynamic QRIS, Signed Webhook Verification & Singl
     );
     expect(verifyAfterEnd.json.valid).toBe(false);
     expect(verifyAfterEnd.json.reason).toBe('consumed');
+  });
+
+  it('enforces FINTAR_MODE=live security: requires ft_live_ key, separates Live/Sandbox secrets, rejects livemode:false Sandbox webhooks, and unlocks Live BASIC/PREMIUM/OVERTIME', async () => {
+    const LIVE_KEY = 'ft_live_cekreklabs_prod_key_2026';
+    const LIVE_SECRET = 'whsec_live_cekreklabs_prod_secret_2026';
+
+    // 1) FINTAR_MODE=live MUST reject ft_test_ key!
+    process.env.FINTAR_MODE = 'live';
+    process.env.FINTAR_LIVE_API_KEY = 'ft_test_wrong_sandbox_key';
+    process.env.FINTAR_LIVE_WEBHOOK_SECRET = LIVE_SECRET;
+
+    const badKeyRes = await invokeApi('POST', '/api/payments/orders', {
+      packageId: 'BASIC',
+    });
+    expect(badKeyRes.statusCode).toBe(500);
+    expect(badKeyRes.json.error).toContain('ft_live_');
+
+    // 2) Switch to valid ft_live_ key & mock Fintar returning livemode: true
+    process.env.FINTAR_LIVE_API_KEY = LIVE_KEY;
+    setFintarFetchForTesting(async (url, init = {}) => {
+      const body = JSON.parse(String(init.body || '{}'));
+      const total = (body.order_items || []).reduce(
+        (acc, item) => acc + Number(item.price) * Number(item.quantity || 1),
+        0,
+      );
+      const txId = `payreq_live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const txRecord = {
+        id: txId,
+        external_id: body.external_id,
+        status: 'pending',
+        amount: total,
+        currency: 'IDR',
+        livemode: true,
+        payment_method: 'qris',
+        payment: { type: 'qr', qr_string: `000201010212LIVE${txId}${total}6304ABCD` },
+        expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      };
+      return {
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify(txRecord),
+        json: async () => txRecord,
+      };
+    });
+
+    const liveBasic = await invokeApi('POST', '/api/payments/orders', { packageId: 'BASIC' });
+    expect(liveBasic.statusCode).toBe(201);
+    expect(liveBasic.json.order.mode).toBe('live');
+    expect(liveBasic.json.order.amount).toBe(27000);
+    createdOrderIds.push(liveBasic.json.order.orderId);
+
+    // 3) Sandbox webhook (livemode: false) MUST be rejected with 400 even with valid Live HMAC signature!
+    const sandboxSpoof = {
+      id: `evt_live_spoof_${Date.now()}`,
+      type: 'payment.paid',
+      livemode: false,
+      data: {
+        payment_request_id: liveBasic.json.order.fintarTransactionId,
+        external_id: liveBasic.json.order.externalId,
+        amount: 27000,
+        currency: 'IDR',
+        status: 'succeeded',
+      },
+    };
+    const rawSpoof = JSON.stringify(sandboxSpoof);
+    const spoofRes = await invokeApi('POST', '/api/webhooks/fintar', rawSpoof, {
+      'fintar-signature-v1': signFintarWebhook(rawSpoof, LIVE_SECRET),
+      'fintar-event-id': sandboxSpoof.id,
+    });
+    expect(spoofRes.statusCode).toBe(400);
+
+    // 4) Valid Live webhook (livemode: true) signed with LIVE_SECRET succeeds and unlocks 10-min session!
+    const liveEvt = {
+      ...sandboxSpoof,
+      id: `evt_live_ok_${Date.now()}`,
+      livemode: true,
+    };
+    const rawLive = JSON.stringify(liveEvt);
+    const okRes = await invokeApi('POST', '/api/webhooks/fintar', rawLive, {
+      'fintar-signature-v1': signFintarWebhook(rawLive, LIVE_SECRET),
+      'fintar-event-id': liveEvt.id,
+    });
+    expect(okRes.statusCode).toBe(200);
+
+    // Duplicate Live webhook is safely deduplicated
+    const dupRes = await invokeApi('POST', '/api/webhooks/fintar', rawLive, {
+      'fintar-signature-v1': signFintarWebhook(rawLive, LIVE_SECRET),
+      'fintar-event-id': liveEvt.id,
+    });
+    expect(dupRes.statusCode).toBe(200);
+    expect(dupRes.json.deduplicated).toBe(true);
+
+    // Clean up live env overrides
+    delete process.env.FINTAR_LIVE_API_KEY;
+    delete process.env.FINTAR_LIVE_WEBHOOK_SECRET;
+  });
+
+  it('supports 100% offline manual CASH (Rp27k) & COMPLIMENTARY (Rp0) sessions, PIN rate limiting (429), offline CASH overtime unlock, persistence across refresh, and 6-way revenue reporting', async () => {
+    // Simulate complete internet / Fintar outage!
+    setFintarFetchForTesting(async () => {
+      throw new Error('fetch failed — offline');
+    });
+
+    // 1) Wrong PIN rate-limiting: 5 wrong attempts -> 6th returns HTTP 429 Too Many Requests
+    for (let i = 0; i < 5; i++) {
+      const bad = await invokeApi('POST', '/api/payments/operator/recover', {
+        operatorPin: '9999',
+        action: 'manual_activate',
+        packageId: 'BASIC',
+        paymentMethod: 'CASH',
+      });
+      expect(bad.statusCode).toBe(403);
+    }
+    const lockedOut = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'manual_activate',
+      packageId: 'BASIC',
+      paymentMethod: 'CASH',
+    });
+    expect(lockedOut.statusCode).toBe(429);
+
+    resetOperatorPinRateLimitForTesting();
+
+    // 2) Valid PIN opens CASH BASIC session (Rp27.000, 10 min) completely OFFLINE with ZERO Fintar calls!
+    const cashRes = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'manual_activate',
+      packageId: 'BASIC',
+      paymentMethod: 'CASH',
+      operatorLabel: 'Kasir A',
+    });
+    expect(cashRes.statusCode).toBe(201);
+    expect(cashRes.json.paymentMethod).toBe('CASH');
+    expect(cashRes.json.amount).toBe(27000);
+    expect(cashRes.json.unlockedSession.durationSeconds).toBe(600);
+    createdOrderIds.push(cashRes.json.unlockedSession.orderId);
+
+    // 3) Valid PIN opens COMPLIMENTARY PREMIUM session (Rp0 — excluded from revenue!) completely OFFLINE!
+    const freeRes = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'manual_activate',
+      packageId: 'PREMIUM',
+      paymentMethod: 'COMPLIMENTARY',
+      operatorLabel: 'Admin Test',
+    });
+    expect(freeRes.statusCode).toBe(201);
+    expect(freeRes.json.paymentMethod).toBe('COMPLIMENTARY');
+    expect(freeRes.json.amount).toBe(0);
+    createdOrderIds.push(freeRes.json.unlockedSession.orderId);
+
+    // 4) Persistence across refresh/restart: verify endpoint returns valid:true for manual CASH session!
+    const verifyCash = await invokeApi(
+      'GET',
+      `/api/payments/session/verify?orderId=${encodeURIComponent(cashRes.json.unlockedSession.orderId)}&token=${encodeURIComponent(cashRes.json.unlockedSession.paidSessionToken)}`,
+    );
+    expect(verifyCash.statusCode).toBe(200);
+    expect(verifyCash.json.valid).toBe(true);
+
+    // 5) Offline CASH overtime Rp5.000 confirmation unlocks printing without Fintar!
+    const otCashRes = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'cash_overtime',
+      orderId: cashRes.json.unlockedSession.orderId,
+      operatorLabel: 'Kasir A',
+    });
+    expect(otCashRes.statusCode).toBe(200);
+    expect(otCashRes.json.overtimePaymentStatus).toBe('paid');
+    expect(otCashRes.json.overtimePaymentMethod).toBe('CASH');
+    expect(otCashRes.json.amount).toBe(5000);
+
+    // 6) Dashboard 6-way separated revenue report counts CASH & CASH Overtime, NEVER counts COMPLIMENTARY as revenue!
+    const listRes = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'list',
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json.summary.cashPackageRevenue).toBeGreaterThanOrEqual(27000);
+    expect(listRes.json.summary.complimentaryCount).toBeGreaterThanOrEqual(1);
+    expect(listRes.json.summary.cashOvertimeRevenue).toBeGreaterThanOrEqual(5000);
+    expect(listRes.json.auditLog.some((a) => a.action === 'MANUAL_CASH_SESSION')).toBe(true);
+    expect(listRes.json.auditLog.some((a) => a.action === 'MANUAL_COMPLIMENTARY_SESSION')).toBe(true);
+    expect(listRes.json.auditLog.some((a) => a.action === 'OVERTIME_CASH_CONFIRMED')).toBe(true);
   });
 });

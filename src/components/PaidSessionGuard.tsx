@@ -8,24 +8,30 @@ interface PaidSessionGuardProps {
 }
 
 /**
- * Protects all customer session routes (`/frames`, `/booth`, `/review`, `/send-photo`, `/thank-you`)
+ * Protects all customer session routes (`/frames`, `/booth`, `/review`, `/complete`)
  * against direct URL bypass or reuse of consumed transactions.
- * Validates both local state and backend `/api/payments/session/verify` whenever payment is enabled.
+ *
+ * Single Source of Truth guarantees:
+ * - Uses primitive session keys (`orderId`, `paidSessionToken`, `paymentStatus`) in effect deps
+ *   so `syncSessionTimerFromBackend` never triggers infinite re-verification loops.
+ * - Never kicks out an active paid customer on transient network/5xx errors, negative timer
+ *   (overtime), unpaid overtime, or locked Basic filter entitlement.
+ * - Clears stale/invalid local session state before redirecting to `/payment` so `/payment`
+ *   can never bounce back to `/frames`.
  */
 export const PaidSessionGuard: React.FC<PaidSessionGuardProps> = ({ children }) => {
   const location = useLocation();
-  const selectedPackage = useSessionStore((s) => s.selectedPackage);
+  const orderId = useSessionStore((s) => s.selectedPackage?.orderId ?? null);
+  const paidSessionToken = useSessionStore((s) => s.selectedPackage?.paidSessionToken ?? null);
+  const paymentStatus = useSessionStore((s) => s.selectedPackage?.paymentStatus ?? null);
   const pendingPackageId = useSessionStore((s) => s.pendingPackageId);
   const clearSelectedPackage = useSessionStore((s) => s.clearSelectedPackage);
   const syncSessionTimerFromBackend = useSessionStore((s) => s.syncSessionTimerFromBackend);
 
-  // Normal 15-minute duration limit NEVER terminates an active paid session;
+  // Normal 10-minute duration limit NEVER terminates an active paid session;
   // overtime continues seamlessly until customer confirms Print or operator ends the session.
   const hasValidLocalPaidSession = Boolean(
-    selectedPackage &&
-      selectedPackage.paymentStatus === 'paid' &&
-      selectedPackage.paidSessionToken &&
-      selectedPackage.orderId,
+    paymentStatus === 'paid' && paidSessionToken && orderId,
   );
 
   const [checking, setChecking] = useState(!hasValidLocalPaidSession);
@@ -38,19 +44,31 @@ export const PaidSessionGuard: React.FC<PaidSessionGuardProps> = ({ children }) 
     }
 
     void verifyPaidSessionOnBackend({
-      orderId: selectedPackage?.orderId ?? null,
-      paidSessionToken: selectedPackage?.paidSessionToken ?? null,
+      orderId,
+      paidSessionToken,
     })
       .then((res) => {
         if (!active) return;
+
         if (!res.paymentEnabled) {
           setAllowed(true);
           setChecking(false);
           return;
         }
 
-        if (!res.valid || !selectedPackage || selectedPackage.paymentStatus !== 'paid') {
-          if (res.reason === 'consumed' || res.reason === 'invalid_token') {
+        // Transient backend/network error must NEVER redirect an active paid customer out of their session
+        if (res.transientError) {
+          setAllowed(hasValidLocalPaidSession);
+          setChecking(false);
+          return;
+        }
+
+        if (!res.valid || paymentStatus !== 'paid') {
+          if (
+            res.reason === 'consumed' ||
+            res.reason === 'invalid_token' ||
+            res.reason === 'unpaid'
+          ) {
             clearSelectedPackage();
           }
           setAllowed(false);
@@ -58,12 +76,13 @@ export const PaidSessionGuard: React.FC<PaidSessionGuardProps> = ({ children }) 
           return;
         }
 
-        // Always sync authoritative backend timing & overtime billing state so refresh never resets timer or hides overtime
+        // Sync authoritative backend timing, filter entitlement & overtime billing state
         if (res.session) {
           syncSessionTimerFromBackend({
             sessionStartedAt: res.session.sessionStartedAt,
             sessionExpiresAt: res.session.sessionExpiresAt,
             timerStoppedAt: res.session.timerStoppedAt,
+            filterEnabled: res.session.filterEnabled,
             overtimePaymentStatus: res.session.overtimePaymentStatus,
             overtimeOrderId: res.session.overtimeOrderId,
             overtimeFee: res.session.overtimeFee,
@@ -77,6 +96,7 @@ export const PaidSessionGuard: React.FC<PaidSessionGuardProps> = ({ children }) 
       })
       .catch(() => {
         if (!active) return;
+        // Network failure: preserve active local paid session without redirecting
         setAllowed(hasValidLocalPaidSession);
         setChecking(false);
       });
@@ -88,7 +108,9 @@ export const PaidSessionGuard: React.FC<PaidSessionGuardProps> = ({ children }) 
     clearSelectedPackage,
     hasValidLocalPaidSession,
     location.pathname,
-    selectedPackage,
+    orderId,
+    paidSessionToken,
+    paymentStatus,
     syncSessionTimerFromBackend,
   ]);
 

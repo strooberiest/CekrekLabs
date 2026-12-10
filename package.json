@@ -23,17 +23,20 @@
     "payment:tunnel": "node scripts/start-webhook-tunnel.mjs",
     "payment:test": "node scripts/test-fintar-sandbox.mjs",
     "gallery:server": "node -e \"import('./server/galleryPublicServer.mjs').then(m => m.createPublicGalleryServer().listen(Number(process.env.GALLERY_SERVER_PORT || 4177), '127.0.0.1', () => console.log('Gallery server ready')))\"",
-    "gallery:tunnel": "node scripts/start-gallery-tunnel.mjs"
+    "gallery:tunnel": "node scripts/start-gallery-tunnel.mjs",
+    "admin:create-user": "node scripts/create-super-admin.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^9.117.3",
     "@react-three/fiber": "^8.17.10",
+    "bcryptjs": "^3.0.3",
     "lucide-react": "^0.468.0",
     "motion": "^11.15.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
+    "sql.js": "^1.17.0",
     "three": "^0.170.0",
     "zustand": "^5.0.2"
   },

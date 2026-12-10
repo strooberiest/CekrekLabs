@@ -8,12 +8,18 @@ import {
   ExternalLink,
   Home,
   Loader2,
+  Lock,
   Maximize2,
   QrCode,
   RefreshCw,
   X,
 } from 'lucide-react';
 import { BrickButton } from '../components/brick-system';
+import { OvertimePaymentModal } from '../components/OvertimePaymentModal';
+import {
+  OVERTIME_FEE_IDR,
+  OVERTIME_PAYMENT_THRESHOLD_SECONDS,
+} from '../features/packages/packages';
 import { PrintStatusBadge } from '../features/delivery/components/PrintStatusBadge';
 import {
   fetchBoothSessionStatus,
@@ -75,6 +81,32 @@ export const SessionCompletePage: React.FC = () => {
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [overtimeModalOpen, setOvertimeModalOpen] = useState(false);
+
+  const overtimeSettled =
+    selectedPackage?.overtimePaymentStatus === 'paid' ||
+    selectedPackage?.overtimePaymentStatus === 'waived';
+  const overtimeThresholdSec =
+    selectedPackage?.overtimePaymentThresholdSeconds ?? OVERTIME_PAYMENT_THRESHOLD_SECONDS;
+  const stoppedOrNowMs = selectedPackage?.timerStoppedAt ?? Date.now();
+  const overtimeElapsedAtFinish = selectedPackage
+    ? Math.max(0, Math.floor((stoppedOrNowMs - selectedPackage.expiresAt) / 1000))
+    : 0;
+  const isOvertimeUnpaid = Boolean(
+    selectedPackage &&
+      !overtimeSettled &&
+      (selectedPackage.overtimePaymentStatus === 'required' ||
+        overtimeElapsedAtFinish > overtimeThresholdSec),
+  );
+  const totalUsageSeconds = selectedPackage
+    ? Math.max(0, Math.floor((stoppedOrNowMs - selectedPackage.selectedAt) / 1000))
+    : 0;
+
+  useEffect(() => {
+    if (isOvertimeUnpaid) {
+      setOvertimeModalOpen(true);
+    }
+  }, [isOvertimeUnpaid]);
 
   useEffect(() => {
     setPhase('thankYou');
@@ -267,8 +299,34 @@ export const SessionCompletePage: React.FC = () => {
             )}
           </div>
 
-          {/* QR Code Area */}
-          {galleryError ? (
+          {/* QR Code Area (Strictly locked if overtime is unpaid!) */}
+          {isOvertimeUnpaid ? (
+            <div
+              data-testid="final-gallery-locked-card"
+              className="flex w-full flex-col items-center gap-3 border-2 border-[#FFCC13]/70 bg-[#062A42] p-6 text-center"
+            >
+              <div className="flex h-16 w-16 items-center justify-center bg-[#FFCC13] text-[#17222C] shadow-[0_8px_20px_rgba(0,0,0,0.4)]">
+                <Lock className="h-9 w-9" />
+              </div>
+              <h2 className="font-display text-xl font-black uppercase tracking-wide text-[#FFE673]">
+                Galeri Foto Terkunci
+              </h2>
+              <p className="max-w-sm text-xs font-bold leading-relaxed text-[#D8EEFF]">
+                Lunasi biaya tambahan Rp5.000 untuk mengambil seluruh hasil fotomu.
+              </p>
+              <div className="mt-1">
+                <BrickButton
+                  testId="overtime-pay-now-btn"
+                  label="BAYAR SEKARANG"
+                  color="yellow"
+                  studCount={4}
+                  studRows={1}
+                  size="md"
+                  onClick={() => setOvertimeModalOpen(true)}
+                />
+              </div>
+            </div>
+          ) : galleryError ? (
             <div className="flex flex-col items-center gap-3 py-6">
               <AlertTriangle className="h-10 w-10 text-[#FFCC13]" />
               <p className="max-w-sm text-xs font-bold text-[#FFE8E7]">{galleryError}</p>
@@ -416,6 +474,24 @@ export const SessionCompletePage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Final-Stage Overtime Payment Modal (QRIS + CASH + Bantuan Petugas) */}
+      {isOvertimeUnpaid &&
+        overtimeModalOpen &&
+        selectedPackage?.orderId &&
+        selectedPackage?.paidSessionToken && (
+          <OvertimePaymentModal
+            orderId={selectedPackage.orderId}
+            paidSessionToken={selectedPackage.paidSessionToken}
+            sessionId={sessionId}
+            overtimeFee={selectedPackage.overtimeFee ?? OVERTIME_FEE_IDR}
+            totalUsageSeconds={totalUsageSeconds}
+            onClose={() => setOvertimeModalOpen(false)}
+            onSettled={() => {
+              setOvertimeModalOpen(false);
+              void handleRetryGallery();
+            }}
+          />
+        )}
     </main>
   );
 };

@@ -4,8 +4,10 @@ import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
+  Banknote,
   CheckCircle2,
   Clock,
+  Delete,
   Loader2,
   QrCode,
   RefreshCw,
@@ -25,12 +27,15 @@ import {
   createOrResumePaymentOrder,
   fetchPaymentPublicConfig,
   loadPendingPaymentOrderStorage,
+  operatorActivateManualSession,
   operatorEndPaidSession,
   operatorListPaymentOrders,
   operatorUnlockPaidOrder,
   operatorWaiveOvertimeFee,
   pollPaymentOrderStatus,
+  redeemCashPaymentCode,
   savePendingPaymentOrderStorage,
+  verifyPaidSessionOnBackend,
   type OperatorAuditLogEntry,
   type OperatorRecoverOrderSummary,
   type OperatorRevenueSummary,
@@ -50,6 +55,7 @@ export const PaymentPage: React.FC = () => {
   const selectedPackage = useSessionStore((s) => s.selectedPackage);
   const soundEnabled = useSessionStore((s) => s.soundEnabled);
   const activatePaidSession = useSessionStore((s) => s.activatePaidSession);
+  const clearSelectedPackage = useSessionStore((s) => s.clearSelectedPackage);
   const selectPackage = useSessionStore((s) => s.selectPackage);
   const setPendingPackage = useSessionStore((s) => s.setPendingPackage);
 
@@ -80,6 +86,12 @@ export const PaymentPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState(false);
   const [networkNotice, setNetworkNotice] = useState<string | null>(null);
 
+  // Payment method selection: QRIS (Fintar) vs CASH (6-digit operator code, offline-capable)
+  const [paymentTab, setPaymentTab] = useState<'QRIS' | 'CASH'>('QRIS');
+  const [cashCode, setCashCode] = useState('');
+  const [cashSubmitting, setCashSubmitting] = useState(false);
+  const [cashError, setCashError] = useState<string | null>(null);
+
   // Operator assistance modal state
   const [operatorModalOpen, setOperatorModalOpen] = useState(false);
   const [operatorPin, setOperatorPin] = useState('');
@@ -94,6 +106,28 @@ export const PaymentPage: React.FC = () => {
 
   const unlockTriggeredRef = useRef(false);
   const resumeAttemptedRef = useRef(false);
+  const unlockTimerRef = useRef<number | null>(null);
+
+  const existingPaidOrderId =
+    selectedPackage?.paymentStatus === 'paid' && selectedPackage.paidSessionToken
+      ? selectedPackage.orderId ?? null
+      : null;
+  const existingPaidToken =
+    selectedPackage?.paymentStatus === 'paid' ? selectedPackage.paidSessionToken ?? null : null;
+
+  const [verifyingExistingSession, setVerifyingExistingSession] = useState(
+    Boolean(existingPaidOrderId && existingPaidToken),
+  );
+
+  // Clean up any pending unlock redirect timer on unmount
+  useEffect(() => {
+    return () => {
+      if (unlockTimerRef.current !== null) {
+        window.clearTimeout(unlockTimerRef.current);
+        unlockTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Redirect back to homepage if accessed with no package selected
   useEffect(() => {
@@ -113,7 +147,7 @@ export const PaymentPage: React.FC = () => {
       setUnlocked(true);
       clearPendingPaymentOrderStorage();
       activatePaidSession(sessionPayload);
-      window.setTimeout(() => {
+      unlockTimerRef.current = window.setTimeout(() => {
         navigate('/frames', { replace: true });
       }, 1350);
     },
@@ -147,28 +181,59 @@ export const PaymentPage: React.FC = () => {
     };
   }, [navigate, selectPackage, targetPackageId]);
 
-  // If customer already has an active paid & unconsumed session for this package, don't make them pay twice!
+  // Single Source of Truth: verify any existing local paid session with backend BEFORE redirecting to /frames
+  // or creating a new QRIS order. Prevents any infinite redirect loop between /payment and /frames.
+  useEffect(() => {
+    if (!existingPaidOrderId || !existingPaidToken || unlockTriggeredRef.current) {
+      setVerifyingExistingSession(false);
+      return;
+    }
+    let active = true;
+    setVerifyingExistingSession(true);
+    void verifyPaidSessionOnBackend({
+      orderId: existingPaidOrderId,
+      paidSessionToken: existingPaidToken,
+    })
+      .then((res) => {
+        if (!active) return;
+        if (!res.paymentEnabled || res.valid || res.transientError) {
+          unlockTriggeredRef.current = true;
+          navigate('/frames', { replace: true });
+          return;
+        }
+        // Backend authoritatively confirmed this local session is stale/unpaid/consumed -> clear it & stay on /payment
+        clearSelectedPackage();
+        setVerifyingExistingSession(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        // Preserve active local paid session on transient network failure
+        unlockTriggeredRef.current = true;
+        navigate('/frames', { replace: true });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [clearSelectedPackage, existingPaidOrderId, existingPaidToken, navigate]);
+
+  // Auto-create or resume active pending/paid QRIS order immediately on mount ONLY when no verified active session exists
+  // and QRIS tab is selected (zero customer form, zero duplicate charges!)
   useEffect(() => {
     if (
-      !targetPackageId ||
+      verifyingExistingSession ||
       unlockTriggeredRef.current ||
-      !selectedPackage ||
-      selectedPackage.packageId !== targetPackageId ||
-      selectedPackage.paymentStatus !== 'paid' ||
-      !selectedPackage.paidSessionToken ||
-      selectedPackage.expiresAt <= Date.now()
+      resumeAttemptedRef.current ||
+      !targetPackageId ||
+      !config ||
+      paymentTab !== 'QRIS'
     ) {
       return;
     }
-    navigate('/frames', { replace: true });
-  }, [navigate, selectedPackage, targetPackageId]);
-
-  // Auto-create or resume active pending/paid QRIS order immediately on mount (zero customer form, zero duplicate charges!)
-  useEffect(() => {
-    if (resumeAttemptedRef.current || !targetPackageId || !config) return;
     if (!config.paymentEnabled) return;
     resumeAttemptedRef.current = true;
 
+    let cancelled = false;
     const saved = loadPendingPaymentOrderStorage();
     const samePackageSaved = saved && saved.packageId === targetPackageId ? saved : null;
 
@@ -181,6 +246,7 @@ export const PaymentPage: React.FC = () => {
       replaceExpired: false,
     })
       .then((res) => {
+        if (cancelled || unlockTriggeredRef.current) return;
         setOrder(res.order);
         setOrderAccessToken(res.orderAccessToken);
         setNowMs(Date.now());
@@ -194,6 +260,7 @@ export const PaymentPage: React.FC = () => {
         }
       })
       .catch((err) => {
+        if (cancelled || unlockTriggeredRef.current) return;
         clearPendingPaymentOrderStorage();
         setFormError(
           err instanceof Error
@@ -202,15 +269,18 @@ export const PaymentPage: React.FC = () => {
         );
       })
       .finally(() => {
-        setCreatingOrder(false);
+        if (!cancelled) {
+          setCreatingOrder(false);
+        }
       });
     return () => {
+      cancelled = true;
       // Allow clean retry if React StrictMode remounts before order is set
-      if (!order) {
+      if (!order && !unlockTriggeredRef.current) {
         resumeAttemptedRef.current = false;
       }
     };
-  }, [config, handleVerifiedUnlock, order, targetPackageId]);
+  }, [config, handleVerifiedUnlock, order, paymentTab, targetPackageId, verifyingExistingSession]);
 
   // Render dynamic QRIS string (`payment.qr_string`) via `qrcode` library onto crisp white PNG data URL
   useEffect(() => {
@@ -472,6 +542,29 @@ export const PaymentPage: React.FC = () => {
     }
   };
 
+  const handleOperatorManualSession = async (paymentMethod: 'CASH' | 'COMPLIMENTARY') => {
+    if (!operatorPin.trim() || operatorBusy || !targetPackageId) return;
+    setOperatorBusy(true);
+    setOperatorError(null);
+    try {
+      const res = await operatorActivateManualSession({
+        operatorPin: operatorPin.trim(),
+        packageId: targetPackageId,
+        paymentMethod,
+        previousOrderId: order?.orderId ?? null,
+      });
+      setOperatorModalOpen(false);
+      // Immediately unlock 10-minute session & redirect to /frames without Fintar dependency
+      clearPendingPaymentOrderStorage();
+      activatePaidSession(res.unlockedSession);
+      navigate('/frames', { replace: true });
+    } catch (err) {
+      setOperatorError(err instanceof Error ? err.message : 'Gagal membuka sesi manual.');
+    } finally {
+      setOperatorBusy(false);
+    }
+  };
+
   const handleOperatorRecoverOrder = async (targetId: string) => {
     if (!targetId.trim() || operatorBusy) return;
     setOperatorBusy(true);
@@ -675,8 +768,54 @@ export const PaymentPage: React.FC = () => {
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Direct Automatic Dynamic QRIS -> Verified Unlock */}
+          {/* RIGHT COLUMN: Payment Method Tabs (QRIS vs CASH 6-Digit Code) -> Verified Unlock */}
           <div className="flex flex-col items-center justify-center bg-[#043C5E] p-5 sm:p-6 lg:col-span-7">
+            {/* Payment Method Selector Tabs (hidden once unlocked) */}
+            {effectiveStatus !== 'succeeded' && (
+              <div
+                role="tablist"
+                aria-label="Pilih metode pembayaran"
+                className="mb-4 grid w-full max-w-md grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={paymentTab === 'QRIS'}
+                  data-testid="payment-tab-qris"
+                  onClick={() => {
+                    playBrickSnap(soundEnabled);
+                    setPaymentTab('QRIS');
+                    setCashError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'QRIS'
+                    ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                    : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
+                    }`}
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>QRIS Otomatis</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={paymentTab === 'CASH'}
+                  data-testid="payment-tab-cash"
+                  onClick={() => {
+                    playBrickSnap(soundEnabled);
+                    setPaymentTab('CASH');
+                    setCashError(null);
+                  }}
+                  className={`flex items-center justify-center gap-2 border-b-4 px-3 py-2.5 font-display text-xs font-extrabold uppercase tracking-wider transition ${paymentTab === 'CASH'
+                    ? 'border-[#C69600] bg-[#FFCC13] text-[#17222C]'
+                    : 'border-[#041E30] bg-[#07273D] text-[#CBE6FA] hover:bg-[#0B3654]'
+                    }`}
+                >
+                  <Banknote className="h-4 w-4" />
+                  <span>Bayar Tunai (CASH)</span>
+                </button>
+              </div>
+            )}
+
             {/* STATE 1: Verified Payment Succeeded -> Animated Green Checkmark! */}
             {effectiveStatus === 'succeeded' && (
               <div
@@ -695,8 +834,175 @@ export const PaymentPage: React.FC = () => {
               </div>
             )}
 
+            {/* CASH 6-DIGIT CODE PANEL (Zero Fintar API calls) */}
+            {effectiveStatus !== 'succeeded' && paymentTab === 'CASH' && (
+              <div
+                data-testid="payment-cash-panel"
+                className="flex w-full max-w-md flex-col items-center gap-4 text-center"
+              >
+                <div className="w-full bg-[#07273D] p-3.5 text-left text-xs text-[#D8EEFF]">
+                  <p className="font-extrabold uppercase tracking-wider text-[#FFE673]">
+                    Cara Pembayaran Tunai (CASH)
+                  </p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                    <li>
+                      Bayar tunai sebesar{' '}
+                      <strong className="text-white">{formatPackagePriceIdr(displayPrice)}</strong>{' '}
+                      kepada petugas CekrekLabs.
+                    </li>
+                    <li>Masukkan 6 digit kode pembayaran dari petugas di bawah ini.</li>
+                    <li>Tekan tombol <strong>Verifikasi Kode</strong> untuk langsung memulai sesi.</li>
+                  </ol>
+                </div>
+
+                {/* 6-Digit Display Boxes */}
+                <div
+                  data-testid="cash-code-display"
+                  aria-label="Kode pembayaran 6 digit"
+                  className="grid w-full grid-cols-6 gap-2"
+                >
+                  {[0, 1, 2, 3, 4, 5].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`flex h-14 items-center justify-center border-2 font-mono text-2xl font-black ${cashCode[idx]
+                        ? 'border-[#FFCC13] bg-[#0B3654] text-[#FFCC13]'
+                        : 'border-[#1E5C85] bg-[#062236] text-[#5B8EB0]'
+                        }`}
+                    >
+                      {cashCode[idx] ?? '•'}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Hidden accessible keyboard input for physical keyboard / tests */}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  aria-label="Input kode pembayaran 6 digit"
+                  data-testid="cash-code-input"
+                  value={cashCode}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D+/g, '').slice(0, 6);
+                    setCashCode(digits);
+                    setCashError(null);
+                  }}
+                  className="sr-only"
+                />
+
+                {cashError && (
+                  <p
+                    role="alert"
+                    data-testid="cash-code-error"
+                    className="w-full bg-[#E52420] px-3 py-2 text-xs font-bold text-white"
+                  >
+                    {cashError}
+                  </p>
+                )}
+
+                {/* Touchscreen Numeric Keypad */}
+                <div className="grid w-full grid-cols-3 gap-2">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                    <button
+                      key={digit}
+                      type="button"
+                      data-testid={`cash-keypad-${digit}`}
+                      disabled={cashSubmitting}
+                      onClick={() => {
+                        playBrickSnap(soundEnabled);
+                        setCashError(null);
+                        setCashCode((prev) => (prev.length < 6 ? prev + digit : prev));
+                      }}
+                      className="h-12 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50"
+                    >
+                      {digit}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="cash-keypad-clear"
+                    disabled={cashSubmitting}
+                    onClick={() => {
+                      playBrickSnap(soundEnabled);
+                      setCashCode('');
+                      setCashError(null);
+                    }}
+                    className="h-12 border-b-4 border-[#7A100E] bg-[#C9221F] font-display text-xs font-extrabold uppercase text-white hover:bg-[#DF2B28] active:translate-y-0.5 disabled:opacity-50"
+                  >
+                    Hapus
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cash-keypad-0"
+                    disabled={cashSubmitting}
+                    onClick={() => {
+                      playBrickSnap(soundEnabled);
+                      setCashError(null);
+                      setCashCode((prev) => (prev.length < 6 ? prev + '0' : prev));
+                    }}
+                    className="h-12 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50"
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cash-keypad-backspace"
+                    disabled={cashSubmitting}
+                    aria-label="Hapus satu digit"
+                    onClick={() => {
+                      playBrickSnap(soundEnabled);
+                      setCashCode((prev) => prev.slice(0, -1));
+                      setCashError(null);
+                    }}
+                    className="flex h-12 items-center justify-center border-b-4 border-[#041B2B] bg-[#082F4A] text-white hover:bg-[#0D4164] active:translate-y-0.5 disabled:opacity-50"
+                  >
+                    <Delete className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <BrickButton
+                  label={cashSubmitting ? 'MEMVERIFIKASI KODE...' : 'VERIFIKASI KODE'}
+                  color="yellow"
+                  studCount={4}
+                  studRows={1}
+                  size="lg"
+                  className="w-full"
+                  disabled={cashSubmitting || cashCode.length !== 6}
+                  data-testid="verify-cash-code-btn"
+                  icon={
+                    cashSubmitting ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-5 w-5" />
+                    )
+                  }
+                  onClick={async () => {
+                    if (!targetPackageId || cashCode.length !== 6) return;
+                    setCashSubmitting(true);
+                    setCashError(null);
+                    try {
+                      const res = await redeemCashPaymentCode({
+                        code: cashCode,
+                        packageId: targetPackageId,
+                        previousOrderId: order?.orderId ?? null,
+                      });
+                      if (res.unlockedSession) {
+                        handleVerifiedUnlock(res.unlockedSession);
+                      }
+                    } catch (err) {
+                      setCashError(
+                        err instanceof Error ? err.message : 'Kode pembayaran tidak valid.',
+                      );
+                    } finally {
+                      setCashSubmitting(false);
+                    }
+                  }}
+                />
+              </div>
+            )}
+
             {/* STATE 2: Loading / Creating Direct QRIS Automatically */}
-            {effectiveStatus === 'loading' && (
+            {paymentTab === 'QRIS' && effectiveStatus === 'loading' && (
               <div
                 data-testid="payment-qris-loading"
                 className="flex flex-col items-center gap-3 py-12 text-center"
@@ -712,7 +1018,7 @@ export const PaymentPage: React.FC = () => {
             )}
 
             {/* STATE 2b: Error creating QRIS -> Retry button (no customer form) */}
-            {effectiveStatus === 'error' && (
+            {paymentTab === 'QRIS' && effectiveStatus === 'error' && (
               <div
                 data-testid="payment-qris-error"
                 className="flex w-full max-w-md flex-col items-center gap-4 py-8 text-center"
@@ -734,7 +1040,7 @@ export const PaymentPage: React.FC = () => {
             )}
 
             {/* STATE 3: Active Dynamic QRIS Waiting for Payment */}
-            {effectiveStatus === 'pending' && order && (
+            {paymentTab === 'QRIS' && effectiveStatus === 'pending' && order && (
               <div
                 data-testid="payment-qris-active"
                 className="flex w-full flex-col items-center gap-3.5"
@@ -813,7 +1119,7 @@ export const PaymentPage: React.FC = () => {
             )}
 
             {/* STATE 4: Expired or Failed QRIS — Old QRIS Hidden Immediately! */}
-            {(effectiveStatus === 'expired' || effectiveStatus === 'failed') && (
+            {paymentTab === 'QRIS' && (effectiveStatus === 'expired' || effectiveStatus === 'failed') && (
               <div
                 data-testid="payment-qris-expired"
                 className="flex max-w-md flex-col items-center gap-4 py-6 text-center"
@@ -926,33 +1232,118 @@ export const PaymentPage: React.FC = () => {
                 />
               </form>
             ) : (
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-3.5">
+                {/* Quick Offline Manual Session Actions (LEGO Yellow = Cash, Green = Free/Test, Red = Back) */}
+                <div
+                  data-testid="operator-manual-actions"
+                  className="flex flex-col gap-2.5 border border-[#FFCC13]/35 bg-[#043C5E] p-3.5"
+                >
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFE673]">
+                    Buka Sesi Manual ({pkgSpec.title} · 10 Menit · Offline Ready)
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <BrickButton
+                      testId="operator-cash-session-btn"
+                      label={`TUNAI ${formatPackagePriceIdr(displayPrice)}`}
+                      color="yellow"
+                      studCount={3}
+                      studRows={1}
+                      size="sm"
+                      disabled={operatorBusy}
+                      onClick={() => void handleOperatorManualSession('CASH')}
+                      className="w-full"
+                    />
+                    <BrickButton
+                      testId="operator-free-session-btn"
+                      label="SESI GRATIS / TEST"
+                      color="green"
+                      studCount={3}
+                      studRows={1}
+                      size="sm"
+                      disabled={operatorBusy}
+                      onClick={() => void handleOperatorManualSession('COMPLIMENTARY')}
+                      className="w-full"
+                    />
+                    <BrickButton
+                      testId="operator-back-qris-btn"
+                      label="KEMBALI"
+                      color="red"
+                      studCount={2}
+                      studRows={1}
+                      size="sm"
+                      disabled={operatorBusy}
+                      onClick={() => setOperatorModalOpen(false)}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+
                 {operatorSummary && (
                   <div
                     data-testid="operator-revenue-summary"
-                    className="grid grid-cols-2 gap-2 text-xs"
+                    className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3"
                   >
-                    <div className="bg-[#043C5E] p-2.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
-                        Pendapatan Paket Awal
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        QRIS Fintar
                       </div>
-                      <div className="mt-0.5 font-display text-base font-extrabold text-[#FFCC13]">
-                        {formatPackagePriceIdr(operatorSummary.packageRevenue)}
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#FFCC13]">
+                        {formatPackagePriceIdr(operatorSummary.qrisPackageRevenue ?? operatorSummary.packageRevenue)}
                       </div>
                       <div className="text-[10px] text-[#CBE6FA]">
-                        {operatorSummary.paidPackageCount} sesi lunas
+                        {operatorSummary.qrisPackageCount ?? operatorSummary.paidPackageCount} sesi
                       </div>
                     </div>
-                    <div className="bg-[#043C5E] p-2.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
-                        Pendapatan Overtime
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        Pembayaran Tunai
                       </div>
-                      <div className="mt-0.5 font-display text-base font-extrabold text-[#63CE62]">
-                        {formatPackagePriceIdr(operatorSummary.overtimeRevenue)}
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#63CE62]">
+                        {formatPackagePriceIdr(operatorSummary.cashPackageRevenue ?? 0)}
                       </div>
                       <div className="text-[10px] text-[#CBE6FA]">
-                        {operatorSummary.paidOvertimeCount} lunas · {operatorSummary.waivedOvertimeCount} dibebaskan
+                        {operatorSummary.cashPackageCount ?? 0} sesi
                       </div>
+                    </div>
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        Sesi Gratis (Rp0)
+                      </div>
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#D8EEFF]">
+                        {operatorSummary.complimentaryCount ?? 0} sesi
+                      </div>
+                      <div className="text-[10px] text-[#9FD0EE]">Bukan pendapatan</div>
+                    </div>
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        Overtime QRIS
+                      </div>
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#FFCC13]">
+                        {formatPackagePriceIdr(operatorSummary.qrisOvertimeRevenue ?? 0)}
+                      </div>
+                      <div className="text-[10px] text-[#CBE6FA]">
+                        {operatorSummary.qrisOvertimeCount ?? 0} transaksi
+                      </div>
+                    </div>
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        Overtime Tunai
+                      </div>
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#63CE62]">
+                        {formatPackagePriceIdr(operatorSummary.cashOvertimeRevenue ?? 0)}
+                      </div>
+                      <div className="text-[10px] text-[#CBE6FA]">
+                        {operatorSummary.cashOvertimeCount ?? 0} transaksi
+                      </div>
+                    </div>
+                    <div className="bg-[#043C5E] p-2">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#9FD0EE]">
+                        Bebas Overtime
+                      </div>
+                      <div className="mt-0.5 font-display text-sm font-extrabold text-[#FFE673]">
+                        {operatorSummary.waivedOvertimeCount} sesi
+                      </div>
+                      <div className="text-[10px] text-[#9FD0EE]">Tercatat audit log</div>
                     </div>
                   </div>
                 )}
@@ -1006,6 +1397,9 @@ export const PaymentPage: React.FC = () => {
                             {item.externalId}
                           </div>
                           <div className="truncate text-[11px] text-[#D8EEFF]">
+                            <span className="mr-1 bg-[#065E91] px-1 py-0.5 font-mono text-[9px] font-extrabold uppercase text-[#FFE673]">
+                              {item.paymentMethod ?? 'QRIS'}
+                            </span>
                             {item.customerName} · {formatPackagePriceIdr(item.amount)} ·{' '}
                             <strong>{item.status.toUpperCase()}</strong>
                             {item.latePaidNeedsRecovery ? ' (LATE PAID)' : ''}
@@ -1032,12 +1426,11 @@ export const PaymentPage: React.FC = () => {
                               )}
                               {item.overtimePaymentStatus && item.overtimePaymentStatus !== 'none' && (
                                 <span
-                                  className={`px-1.5 py-0.5 font-extrabold uppercase ${
-                                    item.overtimePaymentStatus === 'paid' ||
+                                  className={`px-1.5 py-0.5 font-extrabold uppercase ${item.overtimePaymentStatus === 'paid' ||
                                     item.overtimePaymentStatus === 'waived'
-                                      ? 'bg-[#219B20] text-white'
-                                      : 'bg-[#FFCC13] text-[#17222C]'
-                                  }`}
+                                    ? 'bg-[#219B20] text-white'
+                                    : 'bg-[#FFCC13] text-[#17222C]'
+                                    }`}
                                 >
                                   OT: {item.overtimePaymentStatus}
                                 </span>

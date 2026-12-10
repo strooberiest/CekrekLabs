@@ -271,12 +271,14 @@ export interface SessionState {
     sessionStartedAt: number;
     sessionExpiresAt: number;
     timerStoppedAt?: number | null;
+    filterEnabled?: boolean;
     overtimePaymentStatus?: SessionPackageState['overtimePaymentStatus'];
     overtimeOrderId?: string | null;
     overtimeFee?: number;
     overtimeWarningSeconds?: number;
     overtimePaymentThresholdSeconds?: number;
   }) => void;
+  unlockFilterEntitlement: () => void;
   selectPackage: (packageId: PackageId) => SessionPackageState;
   clearSelectedPackage: () => void;
   setPhase: (phase: SessionPhase) => void;
@@ -413,7 +415,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   slotFilters: {},
   adjustments: { ...DEFAULT_ADJUSTMENTS },
   slotAdjustments: {},
-  mirror: true,
+  mirror: false,
   soundEnabled: initialPrefs.soundEnabled,
   reducedMotion: initialPrefs.reducedMotion,
   countdownValue: null,
@@ -525,6 +527,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     sessionStartedAt,
     sessionExpiresAt,
     timerStoppedAt,
+    filterEnabled,
     overtimePaymentStatus,
     overtimeOrderId,
     overtimeFee,
@@ -545,6 +548,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       typeof timerStoppedAt === 'number'
         ? timerStoppedAt
         : (prev.selectedPackage.timerStoppedAt ?? null);
+    const nextFilterEnabled =
+      typeof filterEnabled === 'boolean' ? filterEnabled : prev.selectedPackage.filterEnabled;
     const nextOvertimeStatus =
       overtimePaymentStatus ?? prev.selectedPackage.overtimePaymentStatus ?? 'none';
     const nextOvertimeOrderId =
@@ -561,6 +566,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       nextStarted === prev.selectedPackage.selectedAt &&
       nextExpires === prev.selectedPackage.expiresAt &&
       nextStopped === (prev.selectedPackage.timerStoppedAt ?? null) &&
+      nextFilterEnabled === prev.selectedPackage.filterEnabled &&
       nextOvertimeStatus === (prev.selectedPackage.overtimePaymentStatus ?? 'none') &&
       nextOvertimeOrderId === (prev.selectedPackage.overtimeOrderId ?? null) &&
       nextOvertimeFee === prev.selectedPackage.overtimeFee &&
@@ -571,6 +577,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
     const updated: SessionPackageState = {
       ...prev.selectedPackage,
+      filterEnabled: nextFilterEnabled,
       selectedAt: nextStarted,
       expiresAt: nextExpires,
       timerStoppedAt: nextStopped,
@@ -610,6 +617,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         }),
     });
     return pkg;
+  },
+
+  unlockFilterEntitlement: () => {
+    const prev = get();
+    if (!prev.selectedPackage) return;
+    const updated: SessionPackageState = {
+      ...prev.selectedPackage,
+      filterEnabled: true,
+    };
+    saveActiveSession({
+      sessionId: prev.sessionId,
+      pendingPackageId: prev.pendingPackageId,
+      selectedPackage: updated,
+    });
+    set({ selectedPackage: updated });
   },
 
   clearSelectedPackage: () => {

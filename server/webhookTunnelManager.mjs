@@ -130,7 +130,24 @@ export async function ensureIsolatedWebhookAndTunnelStarted({
       });
     }
 
-    // 2) Reuse existing active Cloudflare Quick Tunnel if still running
+    // 2) In Live Production (or when FINTAR_WEBHOOK_PUBLIC_URL is set), NEVER spawn a temporary trycloudflare tunnel!
+    if (cfg.mode === 'live' || (cfg.webhookPublicUrl && cfg.webhookPublicUrl.startsWith('https://'))) {
+      const prodUrl = cfg.webhookPublicUrl || 'https://cekreklabs.lab-ilkom.my.id/api/webhooks/fintar';
+      if (!silent) {
+        console.log('\n========================================================================');
+        console.log(`CEKREKLABS — FINTAR WEBHOOK (${cfg.mode.toUpperCase()} MODE):`);
+        console.log(`  ${prodUrl}`);
+        console.log('========================================================================\n');
+      }
+      return {
+        tunnelBaseUrl: prodUrl.replace(/\/api\/webhooks\/fintar$/, ''),
+        webhookUrl: prodUrl,
+        localPort: port,
+        startedAt: new Date().toISOString(),
+      };
+    }
+
+    // 3) Reuse existing active Cloudflare Quick Tunnel if still running (Sandbox dev only)
     const existing = getActiveWebhookTunnelInfo();
     if (existing && existing.localPort === port) {
       if (!silent) {

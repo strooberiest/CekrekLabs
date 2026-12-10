@@ -66,6 +66,10 @@ function readRecentAuditLogs(limit = 20) {
 }
 
 function readActiveTunnelWebhookUrl() {
+  const configuredPublicWebhook = String(process.env.FINTAR_WEBHOOK_PUBLIC_URL || '').trim();
+  if (configuredPublicWebhook.startsWith('https://')) {
+    return configuredPublicWebhook;
+  }
   try {
     if (!fs.existsSync(TUNNEL_META_FILE)) return null;
     const parsed = JSON.parse(fs.readFileSync(TUNNEL_META_FILE, 'utf8'));
@@ -78,6 +82,58 @@ function readActiveTunnelWebhookUrl() {
 const WEBHOOK_TOLERANCE_SECONDS = 300; // Official Fintar 5-minute replay window
 const RECONCILE_COOLDOWN_MS = 12_000; // Respect Fintar API rate limits
 const MAX_PROCESSED_EVENTS = 2000;
+const OPERATOR_PIN_MAX_FAILURES = 5;
+const OPERATOR_PIN_LOCKOUT_MS = 5 * 60 * 1000; // 5-minute lockout after 5 wrong PINs
+
+const operatorPinFailures = new Map();
+
+function getClientKeyForPin(req) {
+  const raw =
+    req?.headers?.['cf-connecting-ip'] ||
+    req?.headers?.['x-forwarded-for'] ||
+    req?.socket?.remoteAddress ||
+    'kiosk-local';
+  return String(Array.isArray(raw) ? raw[0] : raw).split(',')[0].trim() || 'kiosk-local';
+}
+
+function checkOperatorPinLockout(req) {
+  const key = getClientKeyForPin(req);
+  const now = Date.now();
+  const list = (operatorPinFailures.get(key) || []).filter((t) => now - t < OPERATOR_PIN_LOCKOUT_MS);
+  if (list.length >= OPERATOR_PIN_MAX_FAILURES) {
+    const oldest = list[0];
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + OPERATOR_PIN_LOCKOUT_MS - now) / 1000));
+    return { locked: true, retryAfterSec };
+  }
+  operatorPinFailures.set(key, list);
+  return { locked: false, remainingAttempts: OPERATOR_PIN_MAX_FAILURES - list.length };
+}
+
+function recordOperatorPinFailure(req) {
+  const key = getClientKeyForPin(req);
+  const now = Date.now();
+  const list = (operatorPinFailures.get(key) || []).filter((t) => now - t < OPERATOR_PIN_LOCKOUT_MS);
+  list.push(now);
+  operatorPinFailures.set(key, list);
+  return Math.max(0, OPERATOR_PIN_MAX_FAILURES - list.length);
+}
+
+function clearOperatorPinFailures(req) {
+  operatorPinFailures.delete(getClientKeyForPin(req));
+}
+
+export function resetOperatorPinRateLimitForTesting() {
+  operatorPinFailures.clear();
+}
+
+function isOrderSessionAuthorized(order) {
+  if (!order) return false;
+  return (
+    order.status === 'succeeded' ||
+    order.paymentMethod === 'CASH' ||
+    order.paymentMethod === 'COMPLIMENTARY'
+  );
+}
 
 loadServerEnv(false);
 fs.mkdirSync(ORDERS_DIR, { recursive: true });
@@ -128,8 +184,18 @@ export function getPaymentConfig() {
     Math.max(1, Math.round(Number(process.env.PAYMENT_EXPIRY_MINUTES || 5))),
   );
 
-  const apiKey = String(process.env.FINTAR_API_KEY || '').trim();
-  const webhookSecret = String(process.env.FINTAR_WEBHOOK_SECRET || '').trim();
+  // Separate Live vs Sandbox credentials (falls back to FINTAR_API_KEY / FINTAR_WEBHOOK_SECRET)
+  const apiKey = String(
+    mode === 'live'
+      ? process.env.FINTAR_LIVE_API_KEY || process.env.FINTAR_API_KEY || ''
+      : process.env.FINTAR_SANDBOX_API_KEY || process.env.FINTAR_API_KEY || '',
+  ).trim();
+  const webhookSecret = String(
+    mode === 'live'
+      ? process.env.FINTAR_LIVE_WEBHOOK_SECRET || process.env.FINTAR_WEBHOOK_SECRET || ''
+      : process.env.FINTAR_SANDBOX_WEBHOOK_SECRET || process.env.FINTAR_WEBHOOK_SECRET || '',
+  ).trim();
+  const webhookPublicUrl = String(process.env.FINTAR_WEBHOOK_PUBLIC_URL || '').trim();
   const apiUrl = String(process.env.FINTAR_API_URL || 'https://api.fintar.id/v1')
     .trim()
     .replace(/\/+$/, '');
@@ -144,6 +210,7 @@ export function getPaymentConfig() {
   return {
     apiKey,
     webhookSecret,
+    webhookPublicUrl,
     apiUrl,
     mode,
     paymentEnabled,
@@ -216,7 +283,7 @@ function verifyPinTimingSafe(providedPin, expectedPin) {
 function sanitizeOrderId(raw) {
   if (typeof raw !== 'string') return null;
   const cleaned = raw.trim();
-  return /^ord_[a-zA-Z0-9_-]{6,64}$/.test(cleaned) ? cleaned : null;
+  return /^ord[_-][a-zA-Z0-9_-]{6,64}$/.test(cleaned) ? cleaned : null;
 }
 
 function getOrderPath(orderId) {
@@ -463,7 +530,7 @@ export function verifyFintarWebhookSignature({
 }
 
 function ensurePaidSessionMinted(order, cfg = getPaymentConfig()) {
-  if (order.status !== 'succeeded' || order.sessionConsumed || order.latePaidNeedsRecovery) {
+  if (!isOrderSessionAuthorized(order) || order.sessionConsumed || order.latePaidNeedsRecovery) {
     return null;
   }
   if (order.paidSessionId && order.paidSessionPlainToken) {
@@ -520,6 +587,7 @@ function ensurePaidSessionMinted(order, cfg = getPaymentConfig()) {
 
 function getEffectiveDisplayStatus(order, now = Date.now()) {
   if (order.status === 'succeeded') return 'succeeded';
+  if (order.status === 'cash_paid' || order.status === 'complimentary') return order.status;
   if (order.status === 'failed' || order.status === 'canceled') return 'failed';
   if (order.status === 'expired') return 'expired';
   if (order.expiresAtMs && now >= order.expiresAtMs) return 'expired';
@@ -531,7 +599,7 @@ function toPublicOrder(order, includeUnlockSession = false) {
   const showQr = effectiveStatus === 'pending' && !order.abandoned;
   const unlockedSession =
     includeUnlockSession &&
-    effectiveStatus === 'succeeded' &&
+    isOrderSessionAuthorized(order) &&
     !order.abandoned &&
     !order.latePaidNeedsRecovery &&
     !order.sessionConsumed
@@ -582,9 +650,9 @@ async function callFintarCreateTransaction(cfg, payload, idempotencyKey) {
     err.statusCode = 500;
     throw err;
   }
-  if (cfg.mode === 'live' && cfg.apiKey.startsWith('ft_test_')) {
+  if (cfg.mode === 'live' && !cfg.apiKey.startsWith('ft_live_')) {
     const err = new Error(
-      'FINTAR_MODE=live membutuhkan kunci produksi Fintar yang valid.',
+      'Keamanan aktif: FINTAR_MODE=live wajib menggunakan Live API Key dengan prefix ft_live_.',
     );
     err.statusCode = 500;
     throw err;
@@ -621,11 +689,21 @@ async function callFintarCreateTransaction(cfg, payload, idempotencyKey) {
     throw err;
   }
 
-  return parsed?.data && typeof parsed.data === 'object' && parsed.data.id ? parsed.data : parsed;
+  const resolvedTx =
+    parsed?.data && typeof parsed.data === 'object' && parsed.data.id ? parsed.data : parsed;
+  if (cfg.mode === 'live' && resolvedTx?.livemode === false) {
+    const err = new Error(
+      'Keamanan aktif: Transaksi Sandbox (livemode: false) ditolak pada mode Live Production.',
+    );
+    err.statusCode = 502;
+    throw err;
+  }
+  return resolvedTx;
 }
 
 async function callFintarGetTransaction(cfg, fintarTransactionId) {
   if (!cfg.apiKey || !fintarTransactionId) return null;
+  if (cfg.mode === 'live' && !cfg.apiKey.startsWith('ft_live_')) return null;
   const fetchFn = getFetch();
   const response = await fetchFn(
     `${cfg.apiUrl}/transactions/${encodeURIComponent(fintarTransactionId)}`,
@@ -679,6 +757,8 @@ async function reconcileOrderWithFintar(order, { force = false } = {}) {
       order.paidAt = remote.paid_at || new Date().toISOString();
       if (order.transactionType === 'OVERTIME') {
         markParentOvertimePaid(order);
+      } else if (order.transactionType === 'FILTER_UPGRADE') {
+        markParentFilterUpgradePaid(order);
       } else if (order.abandoned || order.supersededByOrderId) {
         order.latePaidNeedsRecovery = true;
       } else {
@@ -697,6 +777,33 @@ async function reconcileOrderWithFintar(order, { force = false } = {}) {
   }
 
   return order;
+}
+
+/**
+ * Marks parent package order as filter-unlocked once a FILTER_UPGRADE Fintar transaction is verified succeeded.
+ * Completely separate from overtime: never resets timer, never changes overtime status, never starts a new session.
+ */
+function markParentFilterUpgradePaid(upgradeOrder) {
+  if (!upgradeOrder || upgradeOrder.transactionType !== 'FILTER_UPGRADE') return null;
+  const parentOrder = upgradeOrder.parentOrderId ? loadOrderById(upgradeOrder.parentOrderId) : null;
+  if (!parentOrder) return null;
+  const now = Date.now();
+  parentOrder.filterEnabled = true;
+  parentOrder.filterUpgradeStatus = 'PAID';
+  parentOrder.filterUpgradeOrderId = upgradeOrder.orderId;
+  parentOrder.filterUpgradeAmount = upgradeOrder.amount;
+  parentOrder.filterUpgradePaymentMethod = 'QRIS';
+  parentOrder.filterUpgradePaidAt = now;
+  parentOrder.updatedAt = now;
+  saveOrder(parentOrder);
+  appendPaymentAuditLog({
+    action: 'FILTER_UPGRADE_QRIS_PAID',
+    orderId: parentOrder.orderId,
+    upgradeOrderId: upgradeOrder.orderId,
+    sessionId: parentOrder.paidSessionId,
+    amount: upgradeOrder.amount,
+  });
+  return parentOrder;
 }
 
 /**
@@ -843,7 +950,7 @@ export function verifyAndBindPaidOrderForBoothSession({
   if (!order) {
     return { ok: false, statusCode: 402, error: 'Sesi pembayaran tidak ditemukan.' };
   }
-  if (order.status !== 'succeeded') {
+  if (!isOrderSessionAuthorized(order)) {
     return { ok: false, statusCode: 402, error: 'Pembayaran QRIS belum terverifikasi berhasil.' };
   }
   if (!verifyHashedToken(order.paidSessionTokenHash, paidSessionToken)) {
@@ -1101,7 +1208,20 @@ export async function handleFintarWebhookRequest(req, res) {
       sendJson(res, 400, { error: 'Unsupported currency (must be IDR).' });
       return true;
     }
-    if (typeof payload.livemode === 'boolean') {
+    if (cfg.mode === 'live') {
+      if (payload.livemode !== true) {
+        sendJson(res, 400, {
+          error: 'Mode Live wajib livemode: true — event Sandbox ditolak.',
+        });
+        return true;
+      }
+      if (order.mode !== 'live') {
+        sendJson(res, 400, {
+          error: 'Transaksi Sandbox tidak dapat digunakan pada mode Live.',
+        });
+        return true;
+      }
+    } else if (typeof payload.livemode === 'boolean') {
       const eventMode = payload.livemode ? 'live' : 'test';
       if (eventMode !== order.mode) {
         sendJson(res, 400, { error: 'Transaction mode mismatch (test vs live).' });
@@ -1123,6 +1243,8 @@ export async function handleFintarWebhookRequest(req, res) {
 
       if (order.transactionType === 'OVERTIME') {
         markParentOvertimePaid(order);
+      } else if (order.transactionType === 'FILTER_UPGRADE') {
+        markParentFilterUpgradePaid(order);
       } else if (order.abandoned || order.supersededByOrderId) {
         // Late payment on an abandoned/superseded order MUST NOT hijack a new customer's session!
         order.latePaidNeedsRecovery = true;
@@ -1206,7 +1328,7 @@ export async function handlePaymentApiRequest(req, res) {
         body.paidSessionToken || getHeader(req, 'x-payment-session-token') || '';
       const parent = parentOrderId ? loadOrderById(parentOrderId) : null;
 
-      if (!parent || parent.status !== 'succeeded' || parent.transactionType === 'OVERTIME') {
+      if (!parent || !isOrderSessionAuthorized(parent) || parent.transactionType === 'OVERTIME') {
         sendJson(res, 404, { error: 'Sesi berbayar tidak ditemukan.' });
         return true;
       }
@@ -1420,7 +1542,11 @@ export async function handlePaymentApiRequest(req, res) {
       const prevOrderId = sanitizeOrderId(body.previousOrderId);
       const prevAccessToken = String(body.previousOrderAccessToken || '').trim();
       let prevOrder = prevOrderId ? loadOrderById(prevOrderId) : null;
-      if (prevOrder && !verifyHashedToken(prevOrder.orderAccessTokenHash, prevAccessToken)) {
+      if (
+        prevOrder &&
+        (!verifyHashedToken(prevOrder.orderAccessTokenHash, prevAccessToken) ||
+          prevOrder.mode !== cfg.mode)
+      ) {
         prevOrder = null;
       }
 
@@ -1675,6 +1801,145 @@ export async function handlePaymentApiRequest(req, res) {
       return true;
     }
 
+    // POST /api/payments/filter-upgrade/orders — Create or resume dynamic Fintar QRIS Rp5.000 for FILTER_UPGRADE
+    if (req.method === 'POST' && pathname === '/api/payments/filter-upgrade/orders') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const parentOrderId = sanitizeOrderId(
+        getHeader(req, 'x-payment-order-id') || body.parentOrderId || '',
+      );
+      const sessionToken =
+        getHeader(req, 'x-payment-session-token') || String(body.paidSessionToken || '');
+      const parentOrder = parentOrderId ? loadOrderById(parentOrderId) : null;
+      if (
+        !parentOrder ||
+        !isOrderSessionAuthorized(parentOrder) ||
+        !verifyHashedToken(parentOrder.paidSessionTokenHash, sessionToken)
+      ) {
+        sendJson(res, 403, { error: 'Sesi aktif tidak valid untuk upgrade filter.' });
+        return true;
+      }
+
+      // Premium or already-unlocked Basic sessions are NEVER charged again
+      if (parentOrder.filterEnabled || parentOrder.filterUpgradeStatus === 'PAID') {
+        sendJson(res, 200, {
+          alreadyUnlocked: true,
+          filterEnabled: true,
+          filterUpgradeStatus: 'PAID',
+        });
+        return true;
+      }
+
+      // Reuse active pending/succeeded filter upgrade order for this session (prevents double charge!)
+      if (parentOrder.filterUpgradeOrderId && !body.replaceExpired) {
+        const existingUpgrade = loadOrderById(parentOrder.filterUpgradeOrderId);
+        if (existingUpgrade) {
+          if (existingUpgrade.status === 'succeeded') {
+            markParentFilterUpgradePaid(existingUpgrade);
+            sendJson(res, 200, {
+              alreadyUnlocked: true,
+              filterEnabled: true,
+              filterUpgradeStatus: 'PAID',
+              order: toPublicOrder(existingUpgrade, false),
+            });
+            return true;
+          }
+          if (getEffectiveDisplayStatus(existingUpgrade) === 'pending' && existingUpgrade.orderAccessPlainToken) {
+            sendJson(res, 200, {
+              reusedPendingOrder: true,
+              orderAccessToken: existingUpgrade.orderAccessPlainToken,
+              order: toPublicOrder(existingUpgrade, false),
+            });
+            return true;
+          }
+        }
+      }
+
+      const upgradeFee = Math.max(1000, Number(process.env.FILTER_UPGRADE_FEE || 5000));
+      const now = Date.now();
+      const orderId = `ord_flt_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const externalId = `CL-FLTUPG-${now}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const idempotencyKey = `idem-${externalId}`;
+
+      const fintarPayload = {
+        order_items: [
+          {
+            name: 'CekrekLabs Unlock Semua Filter',
+            price: upgradeFee,
+            quantity: 1,
+          },
+        ],
+        external_id: externalId,
+        payment_methods: ['qris'],
+        expires_in_minutes: cfg.paymentExpiryMinutes,
+        customer: {
+          name: cfg.kioskCustomerName || 'Kiosk CekrekLabs',
+          email: cfg.kioskCustomerEmail || 'cekreklabs@gmail.com',
+        },
+      };
+
+      const tx = await callFintarCreateTransaction(cfg, fintarPayload, idempotencyKey);
+      const fintarTransactionId = String(tx?.id || tx?.payment_request_id || '').trim();
+      const qrString = String(tx?.payment?.qr_string || tx?.qr_string || '').trim();
+      if (!fintarTransactionId || !qrString) {
+        sendJson(res, 502, {
+          error: 'Respons Fintar tidak memuat QRIS untuk upgrade filter.',
+        });
+        return true;
+      }
+
+      const fallbackExpiresMs = now + cfg.paymentExpiryMinutes * 60 * 1000;
+      const parsedExpiresMs = tx?.expires_at ? Date.parse(String(tx.expires_at)) : NaN;
+      const expiresAtMs =
+        Number.isFinite(parsedExpiresMs) && parsedExpiresMs > now
+          ? parsedExpiresMs
+          : fallbackExpiresMs;
+      const expiresAt = tx?.expires_at ? String(tx.expires_at) : new Date(expiresAtMs).toISOString();
+
+      const orderAccessToken = crypto.randomBytes(32).toString('hex');
+      const upgradeOrder = {
+        orderId,
+        orderAccessTokenHash: hashSecretToken(orderAccessToken),
+        orderAccessPlainToken: orderAccessToken,
+        externalId,
+        idempotencyKey,
+        fintarTransactionId,
+        transactionType: 'FILTER_UPGRADE',
+        parentOrderId: parentOrder.orderId,
+        targetSessionId: parentOrder.paidSessionId,
+        packageId: 'FILTER_UPGRADE',
+        packageName: 'Unlock Semua Filter',
+        amount: upgradeFee,
+        currency: 'IDR',
+        durationSeconds: 0,
+        filterEnabled: true,
+        mode: cfg.mode,
+        paymentMethod: 'QRIS',
+        status: 'pending',
+        qrString,
+        instructions: tx?.payment?.instructions || null,
+        createdAt: now,
+        updatedAt: now,
+        paidAt: null,
+        expiresAt,
+        expiresAtMs,
+        abandoned: false,
+        latePaidNeedsRecovery: false,
+        sessionConsumed: false,
+      };
+      saveOrder(upgradeOrder);
+
+      parentOrder.filterUpgradeOrderId = upgradeOrder.orderId;
+      parentOrder.filterUpgradeStatus = 'PENDING';
+      saveOrder(parentOrder);
+
+      sendJson(res, 201, {
+        reusedPendingOrder: false,
+        orderAccessToken,
+        order: toPublicOrder(upgradeOrder, false),
+      });
+      return true;
+    }
+
     // GET /api/payments/session/verify — Backend verification for PaidSessionGuard on /frames..thank-you
     if (req.method === 'GET' && pathname === '/api/payments/session/verify') {
       if (!cfg.paymentEnabled) {
@@ -1689,7 +1954,7 @@ export async function handlePaymentApiRequest(req, res) {
         getHeader(req, 'x-payment-session-token') || urlObj.searchParams.get('token') || '';
       const order = orderId ? loadOrderById(orderId) : null;
 
-      if (!order || order.status !== 'succeeded') {
+      if (!order || !isOrderSessionAuthorized(order)) {
         sendJson(res, 200, {
           ok: true,
           paymentEnabled: true,
@@ -1801,13 +2066,31 @@ export async function handlePaymentApiRequest(req, res) {
       return true;
     }
 
-    // POST /api/payments/operator/recover — PIN-protected operator recovery & Fintar reconciliation
+    // POST /api/payments/operator/recover — PIN-protected operator manual sessions, overtime cash/waiver & recovery
     if (req.method === 'POST' && pathname === '/api/payments/operator/recover') {
       const body = await readJsonBody(req);
-      if (!verifyPinTimingSafe(body.operatorPin, cfg.operatorPin)) {
-        sendJson(res, 403, { error: 'PIN petugas tidak valid.' });
+      const lockout = checkOperatorPinLockout(req);
+      if (lockout.locked) {
+        res.setHeader('Retry-After', String(lockout.retryAfterSec));
+        sendJson(res, 429, {
+          error: `Terlalu banyak percobaan PIN salah. Tunggu ${lockout.retryAfterSec} detik lalu coba lagi.`,
+          retryAfterSec: lockout.retryAfterSec,
+        });
         return true;
       }
+
+      if (!verifyPinTimingSafe(body.operatorPin, cfg.operatorPin)) {
+        const remaining = recordOperatorPinFailure(req);
+        sendJson(res, 403, {
+          error:
+            remaining > 0
+              ? `PIN petugas tidak valid. Sisa percobaan: ${remaining}.`
+              : 'PIN petugas tidak valid. Akses dikunci sementara selama 5 menit.',
+          remainingAttempts: remaining,
+        });
+        return true;
+      }
+      clearOperatorPinFailures(req);
 
       const action = String(body.action || 'list').trim();
       if (action === 'list') {
@@ -1815,27 +2098,47 @@ export async function handlePaymentApiRequest(req, res) {
         const packageOrders = allOrders.filter((o) => o.transactionType !== 'OVERTIME');
         const overtimeOrders = allOrders.filter((o) => o.transactionType === 'OVERTIME');
 
-        let packageRevenue = 0;
-        let paidPackageCount = 0;
-        let overtimeRevenue = 0;
-        let paidOvertimeCount = 0;
+        let qrisPackageRevenue = 0;
+        let qrisPackageCount = 0;
+        let cashPackageRevenue = 0;
+        let cashPackageCount = 0;
+        let complimentaryCount = 0;
+        let qrisOvertimeRevenue = 0;
+        let qrisOvertimeCount = 0;
+        let cashOvertimeRevenue = 0;
+        let cashOvertimeCount = 0;
         let waivedOvertimeCount = 0;
 
         for (const po of packageOrders) {
-          if (po.status === 'succeeded') {
-            packageRevenue += Number(po.amount || 0);
-            paidPackageCount += 1;
+          if (po.paymentMethod === 'COMPLIMENTARY') {
+            complimentaryCount += 1;
+          } else if (po.paymentMethod === 'CASH') {
+            cashPackageRevenue += Number(po.amount || 0);
+            cashPackageCount += 1;
+          } else if (po.status === 'succeeded') {
+            qrisPackageRevenue += Number(po.amount || 0);
+            qrisPackageCount += 1;
           }
+
           if (po.overtimePaymentStatus === 'waived') {
             waivedOvertimeCount += 1;
+          } else if (
+            po.overtimePaymentStatus === 'paid' &&
+            po.overtimePaymentMethod === 'CASH'
+          ) {
+            cashOvertimeRevenue += Number(po.overtimePaidAmount || cfg.overtimeFee);
+            cashOvertimeCount += 1;
           }
         }
         for (const oo of overtimeOrders) {
           if (oo.status === 'succeeded') {
-            overtimeRevenue += Number(oo.amount || 0);
-            paidOvertimeCount += 1;
+            qrisOvertimeRevenue += Number(oo.amount || 0);
+            qrisOvertimeCount += 1;
           }
         }
+
+        const packageRevenue = qrisPackageRevenue + cashPackageRevenue;
+        const overtimeRevenue = qrisOvertimeRevenue + cashOvertimeRevenue;
 
         const recent = packageOrders.slice(0, 25).map((o) => {
           const overtimeEval = evaluateOvertimePaymentRequirement(o, cfg);
@@ -1843,10 +2146,17 @@ export async function handlePaymentApiRequest(req, res) {
           return {
             orderId: o.orderId,
             externalId: o.externalId,
-            fintarTransactionId: o.fintarTransactionId,
+            fintarTransactionId: o.fintarTransactionId || null,
             packageId: o.packageId,
             amount: o.amount,
-            status: getEffectiveDisplayStatus(o),
+            paymentMethod: o.paymentMethod || 'QRIS',
+            operatorLabel: o.operatorLabel || null,
+            status:
+              o.paymentMethod === 'CASH'
+                ? 'cash_paid'
+                : o.paymentMethod === 'COMPLIMENTARY'
+                  ? 'complimentary'
+                  : getEffectiveDisplayStatus(o),
             sessionConsumed: Boolean(o.sessionConsumed),
             latePaidNeedsRecovery: Boolean(o.latePaidNeedsRecovery),
             customerName: o.customer?.name || '',
@@ -1860,6 +2170,7 @@ export async function handlePaymentApiRequest(req, res) {
             sessionEndedAt: timing.sessionEndedAt,
             isOvertime: timing.isOvertime,
             overtimePaymentStatus: overtimeEval.overtimeStatus,
+            overtimePaymentMethod: o.overtimePaymentMethod || (o.overtimeFintarTransactionId ? 'QRIS' : null),
             overtimeRequired: overtimeEval.overtimeRequired,
             overtimeFee: overtimeEval.overtimeFee,
             overtimePaidAmount: Number(o.overtimePaidAmount || 0),
@@ -1874,12 +2185,183 @@ export async function handlePaymentApiRequest(req, res) {
             packageRevenue,
             overtimeRevenue,
             totalRevenue: packageRevenue + overtimeRevenue,
-            paidPackageCount,
-            paidOvertimeCount,
+            paidPackageCount: qrisPackageCount + cashPackageCount,
+            paidOvertimeCount: qrisOvertimeCount + cashOvertimeCount,
+            qrisPackageRevenue,
+            qrisPackageCount,
+            cashPackageRevenue,
+            cashPackageCount,
+            complimentaryCount,
+            qrisOvertimeRevenue,
+            qrisOvertimeCount,
+            cashOvertimeRevenue,
+            cashOvertimeCount,
             waivedOvertimeCount,
           },
           orders: recent,
-          auditLog: readRecentAuditLogs(20),
+          auditLog: readRecentAuditLogs(25),
+        });
+        return true;
+      }
+
+      // Independent Offline Manual Session Activation: CASH (Rp27k/Rp30k) or COMPLIMENTARY (Rp0)
+      // NEVER calls Fintar API — works even when Fintar is down or internet is disconnected!
+      if (action === 'manual_activate') {
+        const pkgDef = getBackendPackageDefinition(body.packageId, cfg);
+        if (!pkgDef) {
+          sendJson(res, 400, { error: 'Pilihan paket tidak valid (BASIC atau PREMIUM).' });
+          return true;
+        }
+        const rawMethod = String(body.paymentMethod || '').trim().toUpperCase();
+        if (rawMethod !== 'CASH' && rawMethod !== 'COMPLIMENTARY') {
+          sendJson(res, 400, { error: 'Metode manual harus CASH atau COMPLIMENTARY.' });
+          return true;
+        }
+
+        const now = Date.now();
+        const operatorLabel = String(body.operatorLabel || 'Petugas Booth').trim().slice(0, 60);
+        const note = String(body.note || '').trim().slice(0, 160);
+        const amount = rawMethod === 'CASH' ? pkgDef.price : 0;
+
+        // If a previous QRIS order existed, check if already paid locally (prevent double charging!)
+        // Otherwise quarantine it as abandoned so any late QRIS webhook never hijacks another session.
+        const prevOrderId = sanitizeOrderId(body.previousOrderId);
+        if (prevOrderId) {
+          const prevOrder = loadOrderById(prevOrderId);
+          if (prevOrder && prevOrder.status === 'succeeded' && !prevOrder.sessionConsumed) {
+            const unlockedSession = ensurePaidSessionMinted(prevOrder, cfg);
+            sendJson(res, 200, {
+              ok: true,
+              reusedPaidQris: true,
+              unlockedSession,
+              order: toPublicOrder(prevOrder, true),
+            });
+            return true;
+          }
+          if (prevOrder && prevOrder.status !== 'succeeded') {
+            prevOrder.abandoned = true;
+            prevOrder.abandonedAt = now;
+            saveOrder(prevOrder);
+          }
+        }
+
+        const manualOrderId = `ord_man_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+        const externalId = `CL-${rawMethod}-${pkgDef.packageId}-${now}-${crypto
+          .randomBytes(2)
+          .toString('hex')
+          .toUpperCase()}`;
+
+        const manualOrder = {
+          orderId: manualOrderId,
+          transactionType: 'PACKAGE',
+          paymentProvider: 'manual',
+          paymentMethod: rawMethod, // 'CASH' | 'COMPLIMENTARY'
+          operatorLabel,
+          note: note || null,
+          externalId,
+          idempotencyKey: `idem-${externalId}`,
+          fintarTransactionId: null,
+          orderAccessTokenHash: hashSecretToken(crypto.randomBytes(24).toString('hex')),
+          packageId: pkgDef.packageId,
+          packageName: pkgDef.name,
+          amount,
+          currency: 'IDR',
+          durationSeconds: pkgDef.durationSeconds,
+          filterEnabled: pkgDef.filterEnabled,
+          mode: cfg.mode,
+          // Honestly distinguish manual payment from Fintar QRIS (never fake Fintar 'succeeded')
+          status: rawMethod === 'CASH' ? 'cash_paid' : 'complimentary',
+          qrString: null,
+          instructions: null,
+          expiresAt: new Date(now + pkgDef.durationSeconds * 1000).toISOString(),
+          expiresAtMs: now + pkgDef.durationSeconds * 1000,
+          createdAt: now,
+          updatedAt: now,
+          paidAt: new Date(now).toISOString(),
+          timerStoppedAt: null,
+          sessionConsumed: false,
+          latePaidNeedsRecovery: false,
+          customer: {
+            name: rawMethod === 'CASH' ? 'Pelanggan Tunai' : 'Sesi Gratis / Testing',
+            email: null,
+            phone: null,
+          },
+        };
+
+        if (prevOrderId) {
+          const prevOrder = loadOrderById(prevOrderId);
+          if (prevOrder && prevOrder.status !== 'succeeded') {
+            prevOrder.supersededByOrderId = manualOrderId;
+            saveOrder(prevOrder);
+          }
+        }
+
+        const unlockedSession = ensurePaidSessionMinted(manualOrder, cfg);
+
+        appendPaymentAuditLog({
+          action: rawMethod === 'CASH' ? 'MANUAL_CASH_SESSION' : 'MANUAL_COMPLIMENTARY_SESSION',
+          orderId: manualOrderId,
+          externalId,
+          sessionId: unlockedSession.sessionId,
+          packageId: pkgDef.packageId,
+          paymentMethod: rawMethod,
+          amount,
+          operatorLabel,
+          reason: note || (rawMethod === 'CASH' ? 'Pembayaran tunai dikonfirmasi petugas' : 'Sesi gratis / testing oleh petugas'),
+          operatorAuthenticated: true,
+        });
+
+        sendJson(res, 201, {
+          ok: true,
+          reusedPaidQris: false,
+          paymentMethod: rawMethod,
+          amount,
+          unlockedSession,
+        });
+        return true;
+      }
+
+      // Independent Offline Cash Overtime Confirmation (Rp5.000) — unlocks printing & gallery without Fintar
+      if (action === 'cash_overtime') {
+        const query = String(body.orderId || body.externalId || '').trim();
+        const operatorLabel = String(body.operatorLabel || 'Petugas Booth').trim().slice(0, 60);
+        const reason = String(body.reason || 'Pembayaran overtime tunai Rp5.000 dikonfirmasi petugas').trim();
+        const target =
+          sanitizeOrderId(query)
+            ? loadOrderById(query)
+            : findOrderByFintarOrExternalId(query, query);
+
+        if (!target || target.transactionType === 'OVERTIME') {
+          sendJson(res, 404, { error: 'Transaksi sesi tidak ditemukan.' });
+          return true;
+        }
+        const paidAt = new Date().toISOString();
+        const fee = Number(target.overtimeFee || cfg.overtimeFee);
+        target.overtimePaymentStatus = 'paid';
+        target.overtimePaymentMethod = 'CASH';
+        target.overtimePaidAmount = fee;
+        target.overtimePaidAt = paidAt;
+        saveOrder(target);
+
+        appendPaymentAuditLog({
+          action: 'OVERTIME_CASH_CONFIRMED',
+          orderId: target.orderId,
+          externalId: target.externalId,
+          sessionId: target.paidSessionId || null,
+          paymentMethod: 'CASH',
+          amount: fee,
+          operatorLabel,
+          reason,
+          operatorAuthenticated: true,
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          orderId: target.orderId,
+          overtimePaymentStatus: 'paid',
+          overtimePaymentMethod: 'CASH',
+          amount: fee,
+          paidAt,
         });
         return true;
       }
@@ -2007,4 +2489,276 @@ export async function handlePaymentApiRequest(req, res) {
     });
     return true;
   }
+}
+
+/**
+ * Programmatic helpers for CekrekLabs Admin Dashboard & 6-Digit CASH Code Engine.
+ * Works 100% offline with zero Fintar API calls.
+ */
+export function abandonPendingOrderById(orderId) {
+  if (!orderId || !sanitizeOrderId(orderId)) return null;
+  const prev = loadOrderById(orderId);
+  if (!prev) return null;
+  if (prev.status === 'pending' && !prev.abandoned) {
+    prev.abandoned = true;
+    prev.abandonedAt = Date.now();
+    prev.supersededByCashCode = true;
+    saveOrder(prev);
+  }
+  return prev;
+}
+
+export function mintCashCodeBoothSession({
+  packageId,
+  amount,
+  paymentMethod = 'CASH', // 'CASH' | 'COMPLIMENTARY'
+  durationSeconds,
+  filterEnabled,
+  operatorLabel = 'Admin Dashboard',
+  cashCodeId,
+  cashTransactionId,
+  previousOrderId = null,
+}) {
+  const cfg = getPaymentConfig();
+  if (previousOrderId) {
+    abandonPendingOrderById(previousOrderId);
+  }
+
+  const now = Date.now();
+  const isComplimentary = paymentMethod === 'COMPLIMENTARY';
+  const normalizedPkg = packageId === 'PREMIUM' ? 'PREMIUM' : 'BASIC';
+  const resolvedFilter =
+    typeof filterEnabled === 'boolean' ? filterEnabled : normalizedPkg === 'PREMIUM';
+  const resolvedDuration = Math.max(60, Number(durationSeconds) || cfg.sessionDurationSeconds);
+  const resolvedAmount = isComplimentary ? 0 : Math.max(0, Number(amount) || 0);
+
+  const orderId = `ord_code_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const externalId = `CL-${isComplimentary ? 'FREE' : 'CASHCODE'}-${normalizedPkg}-${now}-${crypto.randomBytes(3).toString('hex')}`;
+
+  const order = {
+    orderId,
+    externalId,
+    fintarTransactionId: null,
+    idempotencyKey: `cashcode-${cashCodeId || orderId}`,
+    packageId: normalizedPkg,
+    packageName:
+      packageId === 'FREE'
+        ? 'Sesi Gratis (Kode Petugas)'
+        : normalizedPkg === 'PREMIUM'
+          ? 'Dengan Filter'
+          : 'Tanpa Filter',
+    amount: resolvedAmount,
+    currency: 'IDR',
+    durationSeconds: resolvedDuration,
+    filterEnabled: resolvedFilter,
+    mode: cfg.mode,
+    paymentMethod: isComplimentary ? 'COMPLIMENTARY' : 'CASH',
+    status: isComplimentary ? 'complimentary' : 'cash_paid',
+    operatorLabel,
+    cashCodeId: cashCodeId || null,
+    cashTransactionId: cashTransactionId || null,
+    qrString: null,
+    qrImageDataUrl: null,
+    instructions: null,
+    createdAt: now,
+    updatedAt: now,
+    paidAt: now,
+    expiresAt: null,
+    expiresAtMs: null,
+    abandoned: false,
+    latePaidNeedsRecovery: false,
+    sessionConsumed: false,
+    paidSessionId: null,
+    paidSessionTokenHash: null,
+    paidSessionPlainToken: null,
+    sessionStartedAt: null,
+    sessionExpiresAt: null,
+    overtimeFeeAmount: 0,
+    overtimeFeeStatus: 'NONE',
+    overtimeOrderId: null,
+    overtimePaymentMethod: null,
+    overtimeWaivedBy: null,
+    overtimeWaivedAt: null,
+    customer: {
+      name: isComplimentary ? 'Sesi Gratis (Kode)' : 'Pelanggan Tunai (Kode)',
+      email: null,
+      phone: null,
+    },
+  };
+
+  saveOrder(order);
+  const unlockedSession = ensurePaidSessionMinted(order, cfg);
+
+  appendPaymentAuditLog({
+    action: isComplimentary ? 'CASH_CODE_FREE_ACTIVATED' : 'CASH_CODE_ACTIVATED',
+    orderId: order.orderId,
+    sessionId: unlockedSession?.sessionId || null,
+    packageId: order.packageId,
+    amount: order.amount,
+    paymentMethod: order.paymentMethod,
+    cashCodeId,
+    cashTransactionId,
+    operatorLabel,
+  });
+
+  return {
+    order: toPublicOrder(order, true),
+    unlockedSession,
+  };
+}
+
+function findOrderByPaidSessionId(sessionId) {
+  if (!sessionId) return null;
+  return listAllOrders().find((o) => o.paidSessionId === sessionId) || null;
+}
+
+export function unlockOvertimeViaCashCode({
+  sessionId,
+  operatorLabel = 'Admin Dashboard',
+  amount = 5000,
+  cashCodeId = null,
+  cashTransactionId = null,
+}) {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target) {
+    throw Object.assign(new Error('Sesi photobox tidak ditemukan untuk kode overtime ini.'), {
+      statusCode: 404,
+    });
+  }
+  const now = Date.now();
+  target.overtimeFeeStatus = 'PAID';
+  target.overtimeFeeAmount = Math.max(0, Number(amount) || 5000);
+  target.overtimePaymentMethod = 'CASH';
+  target.overtimePaidAt = now;
+  target.overtimeCashCodeId = cashCodeId;
+  target.overtimeCashTransactionId = cashTransactionId;
+  target.overtimePaidBy = operatorLabel;
+  target.updatedAt = now;
+  saveOrder(target);
+
+  appendPaymentAuditLog({
+    action: 'OVERTIME_CASH_CODE_REDEEMED',
+    orderId: target.orderId,
+    sessionId: target.paidSessionId,
+    amount: target.overtimeFeeAmount,
+    paymentMethod: 'CASH',
+    cashCodeId,
+    cashTransactionId,
+    operatorLabel,
+  });
+
+  return target;
+}
+
+export function unlockFilterUpgradeViaCashCode({
+  sessionId,
+  operatorLabel = 'Admin Dashboard',
+  amount = 5000,
+  cashCodeId = null,
+  cashTransactionId = null,
+}) {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target) {
+    throw Object.assign(new Error('Sesi photobox tidak ditemukan untuk kode unlock filter ini.'), {
+      statusCode: 404,
+    });
+  }
+  const now = Date.now();
+  target.filterEnabled = true;
+  target.filterUpgradeStatus = 'PAID';
+  target.filterUpgradeAmount = Math.max(0, Number(amount) || 5000);
+  target.filterUpgradePaymentMethod = 'CASH';
+  target.filterUpgradePaidAt = now;
+  target.filterUpgradeCashCodeId = cashCodeId;
+  target.filterUpgradeCashTransactionId = cashTransactionId;
+  target.filterUpgradePaidBy = operatorLabel;
+  target.updatedAt = now;
+  saveOrder(target);
+
+  appendPaymentAuditLog({
+    action: 'FILTER_UPGRADE_CASH_CODE_REDEEMED',
+    orderId: target.orderId,
+    sessionId: target.paidSessionId,
+    amount: target.filterUpgradeAmount,
+    paymentMethod: 'CASH',
+    cashCodeId,
+    cashTransactionId,
+    operatorLabel,
+  });
+
+  return target;
+}
+
+export function isSessionOvertimeUnpaid(sessionId) {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target) return false;
+  const cfg = getPaymentConfig();
+  if (!cfg.paymentEnabled) return false;
+  const evalResult = evaluateOvertimePaymentRequirement(target, cfg);
+  return Boolean(evalResult.overtimeRequired && evalResult.overtimePaymentStatus === 'required');
+}
+
+export function getAllPaymentOrdersSnapshot() {
+  return listAllOrders();
+}
+
+export function extendActiveSessionTimer(sessionId, extraSeconds, operatorLabel = 'Admin') {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target || target.sessionConsumed) {
+    throw Object.assign(new Error('Sesi aktif tidak ditemukan.'), { statusCode: 404 });
+  }
+  const deltaMs = Math.max(30, Number(extraSeconds) || 300) * 1000;
+  target.sessionExpiresAt = (target.sessionExpiresAt || Date.now()) + deltaMs;
+  target.durationSeconds = (target.durationSeconds || 600) + Math.round(deltaMs / 1000);
+  target.updatedAt = Date.now();
+  saveOrder(target);
+  appendPaymentAuditLog({
+    action: 'ADMIN_SESSION_EXTENDED',
+    orderId: target.orderId,
+    sessionId,
+    extraSeconds: Math.round(deltaMs / 1000),
+    operatorLabel,
+  });
+  return target;
+}
+
+export function waiveOvertimeForSession(sessionId, operatorLabel = 'Admin') {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target) {
+    throw Object.assign(new Error('Sesi tidak ditemukan.'), { statusCode: 404 });
+  }
+  const now = Date.now();
+  target.overtimeFeeStatus = 'WAIVED';
+  target.overtimeWaivedBy = operatorLabel;
+  target.overtimeWaivedAt = now;
+  target.updatedAt = now;
+  saveOrder(target);
+  appendPaymentAuditLog({
+    action: 'ADMIN_OVERTIME_WAIVED',
+    orderId: target.orderId,
+    sessionId,
+    operatorLabel,
+  });
+  return target;
+}
+
+export function endActiveSessionManually(sessionId, operatorLabel = 'Admin') {
+  const target = findOrderByPaidSessionId(sessionId);
+  if (!target) {
+    throw Object.assign(new Error('Sesi tidak ditemukan.'), { statusCode: 404 });
+  }
+  const now = Date.now();
+  target.sessionConsumed = true;
+  target.sessionConsumedAt = now;
+  target.timerStoppedAt = target.timerStoppedAt || now;
+  target.paidSessionPlainToken = null;
+  target.updatedAt = now;
+  saveOrder(target);
+  appendPaymentAuditLog({
+    action: 'ADMIN_SESSION_ENDED',
+    orderId: target.orderId,
+    sessionId,
+    operatorLabel,
+  });
+  return target;
 }

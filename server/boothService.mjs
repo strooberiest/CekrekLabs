@@ -38,8 +38,10 @@ import {
 import {
   consumePaidOrderForSession,
   handlePaymentApiRequest,
+  isSessionOvertimeUnpaid,
   verifyAndBindPaidOrderForBoothSession,
 } from './paymentService.mjs';
+import { handleAdminApiRequest } from './adminApi.mjs';
 
 const LIVE_FRAMED_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-framed.mp4';
 const LIVE_RAW_MP4_ATTACHMENT_FILENAME = 'cekreklabs-live-raw.mp4';
@@ -172,12 +174,14 @@ function isJobActive(status) {
 }
 
 function toPublicSessionState(record) {
-  const galleryRec = findGalleryBySessionId(record.sessionId);
+  const overtimeLocked = isSessionOvertimeUnpaid(record.sessionId);
+  const galleryRec = overtimeLocked ? null : findGalleryBySessionId(record.sessionId);
   const galleryCfg = getGalleryConfig();
   return {
     sessionId: record.sessionId,
     frameName: record.frameName,
     createdAt: record.createdAt,
+    overtimeLocked,
     printJob: { ...record.printJob },
     ...(record.liveVideoJob ? { liveVideoJob: { ...record.liveVideoJob } } : {}),
     gifStatus: record.gifStatus || 'idle',
@@ -540,6 +544,14 @@ function sendJson(res, statusCode, payload) {
 export async function handleBoothApiRequest(req, res) {
   const urlObj = new URL(req.url || '/', 'http://localhost');
   const pathname = urlObj.pathname;
+
+  if (
+    pathname.startsWith('/api/admin/') ||
+    pathname === '/api/payments/cash/redeem' ||
+    pathname === '/api/catalog/sync'
+  ) {
+    return handleAdminApiRequest(req, res);
+  }
 
   if (pathname.startsWith('/api/payments') || pathname === '/api/webhooks/fintar') {
     return handlePaymentApiRequest(req, res);

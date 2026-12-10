@@ -15,6 +15,22 @@ import { ReviewPage } from '../pages/ReviewPage';
 import { SessionCompletePage } from '../pages/SessionCompletePage';
 import { GalleryPage } from '../pages/GalleryPage';
 import { SampleBoardPage } from '../pages/SampleBoardPage';
+import { AdminLayout } from '../pages/admin/AdminLayout';
+import { AdminLoginPage } from '../pages/admin/AdminLoginPage';
+import { AdminOverviewPage } from '../pages/admin/AdminOverviewPage';
+import { AdminCashCodesPage } from '../pages/admin/AdminCashCodesPage';
+import { AdminTransactionsPage } from '../pages/admin/AdminTransactionsPage';
+import { AdminFramesPage } from '../pages/admin/AdminFramesPage';
+import { AdminFiltersPage } from '../pages/admin/AdminFiltersPage';
+import { AdminIdolsPage, AdminStickersPage } from '../pages/admin/AdminStickersIdolsPage';
+import {
+  AdminAuditLogsPage,
+  AdminCameraPage,
+  AdminGalleriesPage,
+  AdminPrinterPage,
+  AdminSettingsPage,
+  AdminUsersPage,
+} from '../pages/admin/AdminOperationsPages';
 import { id } from '../i18n';
 
 class AppErrorBoundary extends React.Component<
@@ -64,6 +80,33 @@ const AppShell: React.FC = () => {
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const theme = getBaseplateThemeForPath();
   const isPrivateGalleryRoute = location.pathname.startsWith('/gallery/');
+  const isAdminRoute =
+    location.pathname === '/admin' || location.pathname.startsWith('/admin/');
+
+  // Admin Dashboard (`/admin/*`) is completely separated from customer LEGO UI
+  if (isAdminRoute) {
+    return (
+      <Routes>
+        <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<AdminOverviewPage />} />
+          <Route path="cash-codes" element={<AdminCashCodesPage />} />
+          <Route path="transactions" element={<AdminTransactionsPage />} />
+          <Route path="frames" element={<AdminFramesPage />} />
+          <Route path="filters" element={<AdminFiltersPage />} />
+          <Route path="stickers" element={<AdminStickersPage />} />
+          <Route path="idols" element={<AdminIdolsPage />} />
+          <Route path="galleries" element={<AdminGalleriesPage />} />
+          <Route path="camera" element={<AdminCameraPage />} />
+          <Route path="printer" element={<AdminPrinterPage />} />
+          <Route path="settings" element={<AdminSettingsPage />} />
+          <Route path="users" element={<AdminUsersPage />} />
+          <Route path="audit-logs" element={<AdminAuditLogsPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/admin" replace />} />
+      </Routes>
+    );
+  }
 
   // Private QR Gallery (`/gallery/:secureToken`) renders on a clean minimalist white surface
   // without LEGO 3D background, booth navbar, session timer, or booth footer.

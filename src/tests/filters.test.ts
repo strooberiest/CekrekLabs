@@ -36,11 +36,19 @@ describe('Unified 74-Filter Registry & Pixel Engine', () => {
     const ids = new Set(FILTER_REGISTRY.map((f) => f.id));
     expect(ids.size).toBe(74);
     expect(FILTER_CATEGORIES.map((c) => c.id)).toEqual([
+      'featured',
       'all',
       'monochrome',
       'vintage',
       'color',
       'lens',
+    ]);
+    expect(searchFilters('', 'featured').map((f) => f.id)).toEqual([
+      'bw',
+      'vintage',
+      'sepia',
+      'old-photo',
+      'pastel',
     ]);
   });
 

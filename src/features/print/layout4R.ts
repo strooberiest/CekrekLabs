@@ -5,8 +5,8 @@
  * into two identical 2 × 6 inch photo strips).
  * Native 300 DPI canvas: 1200 × 1800 px.
  *
- * This layout is used EXCLUSIVELY for silent printing to Epson L3110.
- * Digital email delivery always sends the single original HD photo strip.
+ * This 4R dual-strip layout is used for BOTH silent printing to Epson L3110
+ * and the final digital framed photo (`Framed-Photo.png`) in the Private QR Gallery.
  */
 
 export const SHEET_4R_WIDTH = 1200;

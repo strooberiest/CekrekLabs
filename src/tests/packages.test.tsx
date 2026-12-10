@@ -224,6 +224,7 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     // NO customer form — dynamic QRIS auto-generates immediately on mount + privacy notice is visible!
     expect(screen.queryByTestId('payment-customer-form')).toBeNull();
     expect(await screen.findByTestId('payment-qris-active')).toBeInTheDocument();
+    expect(screen.getByTestId('fintar-sandbox-badge')).toBeInTheDocument();
     expect(screen.getByTestId('payment-package-price')).toHaveTextContent('Rp30.000');
     expect(screen.getByTestId('payment-privacy-notice')).toHaveTextContent(/7 hari/i);
     expect(screen.getByTestId('payment-status-pending')).toHaveTextContent('Menunggu Pembayaran');
@@ -322,7 +323,14 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole('button', { name: /^filter$/i })).not.toBeInTheDocument();
+    // Basic package shows Filter tab with lock icon, opens locked panel with all thumbnails visible & UNLOCK +5K CTA
+    const filterTabBtn = screen.getByRole('button', { name: /^filter$/i });
+    expect(filterTabBtn).toBeInTheDocument();
+    expect(screen.getByTestId('filter-tab-lock-icon')).toBeInTheDocument();
+    fireEvent.click(filterTabBtn);
+    expect(screen.getByTestId('filter-locked-overlay')).toBeInTheDocument();
+    expect(screen.getByTestId('unlock-filters-cta')).toBeInTheDocument();
+    expect(useSessionStore.getState().filter).toBe('normal');
   });
 
   it('displays large top-right LEGO timer with WAKTU SESI / LEWAT WAKTU, signed negative overtime (-00:01, -01:00, -05:00), color transitions, and permanent stop', () => {
@@ -558,7 +566,7 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     expect(screen.getByRole('button', { name: /^filter$/i })).not.toBeDisabled();
     rTol.unmount();
 
-    // 3) Past -05:00 (> 15 min total) & unpaid -> Cetak Foto button is LOCKED until Rp5.000 paid!
+    // 3) Past -05:00 (> 15 min total) & unpaid -> NON-BLOCKING: customer can still finish editing & proceed to /complete (where print & QR gallery stay locked!)
     useSessionStore.getState().syncSessionTimerFromBackend({
       sessionStartedAt: now - 920_000,
       sessionExpiresAt: now - 320_000,
@@ -566,15 +574,16 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
       overtimePaymentStatus: 'required',
     });
 
-    const rLocked = render(
+    const rNonBlocking = render(
       <MemoryRouter initialEntries={['/review']}>
         <Routes>
           <Route path="/review" element={<ReviewPage />} />
         </Routes>
       </MemoryRouter>,
     );
-    expect(screen.getByRole('button', { name: /lunasi biaya tambahan/i })).toBeDisabled();
-    rLocked.unmount();
+    expect(screen.queryByTestId('overtime-payment-modal')).toBeNull();
+    expect(screen.getByRole('button', { name: /cetak foto/i })).not.toBeDisabled();
+    rNonBlocking.unmount();
 
     // 4) Once overtime fee is PAID -> Cetak Foto unlocks immediately without resetting session!
     useSessionStore.getState().setOvertimePaymentState({ overtimePaymentStatus: 'paid' });

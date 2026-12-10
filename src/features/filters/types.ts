@@ -1,6 +1,6 @@
 import type { BrickTone } from '../../components/brick-system/palette';
 
-export type FilterCategoryId = 'all' | 'monochrome' | 'vintage' | 'color' | 'lens';
+export type FilterCategoryId = 'featured' | 'all' | 'monochrome' | 'vintage' | 'color' | 'lens';
 
 export type PhotoFilterId =
   | 'normal'

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Grid3X3, Rows3, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Grid3X3, Lock, Rows3, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
   BrickButton,
   BrickCategoryButton,
@@ -8,10 +8,12 @@ import {
   type BrickColorState,
 } from './brick-system';
 import {
+  DEFAULT_FEATURED_FILTER_IDS,
   FILTER_CATEGORIES,
   getFilterById,
   searchFilters,
 } from '../features/filters/registry';
+import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import {
   getCachedFilterThumbnail,
   requestFilterThumbnail,
@@ -132,6 +134,8 @@ export interface FilterGalleryProps {
   headerActions?: React.ReactNode;
   title?: string;
   compact?: boolean;
+  locked?: boolean;
+  onUnlockClick?: () => void;
 }
 
 export const FilterGallery: React.FC<FilterGalleryProps> = ({
@@ -141,15 +145,44 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
   onIntensityChange,
   headerActions,
   title = 'Galeri Filter',
+  locked = false,
+  onUnlockClick,
 }) => {
-  const [category, setCategory] = useState<FilterCategoryId>('all');
+  const [category, setCategory] = useState<FilterCategoryId>('featured');
+  const [featuredIds, setFeaturedIds] = useState<PhotoFilterId[]>(DEFAULT_FEATURED_FILTER_IDS);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
+  // Sync featured filters from Admin Dashboard (`/api/catalog/sync`)
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogSync().then((synced) => {
+      if (!active || !synced?.filterOverrides?.length) return;
+      const featured = synced.filterOverrides
+        .filter((f) => f.isActive && f.isFeatured)
+        .sort((a, b) => (a.featuredOrder || 999) - (b.featuredOrder || 999))
+        .map((f) => f.filterId as PhotoFilterId);
+      if (featured.length > 0) {
+        setFeaturedIds(featured);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const hasExampleFile = useMemo(() => Boolean(getExampleImageUrl()), []);
   const selectedEntry = useMemo(() => getFilterById(selected), [selected]);
-  const filteredEntries = useMemo(() => searchFilters(query, category), [query, category]);
+  const filteredEntries = useMemo(
+    () => searchFilters(query, category, featuredIds),
+    [query, category, featuredIds],
+  );
+
+  const handleSafeSelect = (filterId: PhotoFilterId) => {
+    if (locked) return;
+    onSelect(filterId);
+  };
 
   const scrollCarousel = (delta: number) => {
     carouselRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
@@ -203,15 +236,28 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2.5">
           {FILTER_CATEGORIES.map((cat) => (
-            <BrickCategoryButton
-              key={cat.id}
-              label={getFilterCategoryLabel(cat.id, cat.label)}
-              color={cat.brickTone}
-              size="xs"
-              studCount={2}
-              active={category === cat.id}
-              onClick={() => setCategory(cat.id)}
-            />
+            <div key={cat.id} className="relative inline-flex items-center">
+              <BrickCategoryButton
+                label={
+                  cat.id === 'featured'
+                    ? 'Paling Populer'
+                    : getFilterCategoryLabel(cat.id, cat.label)
+                }
+                color={cat.brickTone}
+                size="xs"
+                studCount={2}
+                active={category === cat.id}
+                onClick={() => setCategory(cat.id)}
+              />
+              {cat.id === 'featured' && (
+                <span
+                  data-testid="featured-category-badge"
+                  className="pointer-events-none -ml-2 -mt-6 z-10 bg-[#E52420] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow"
+                >
+                  POPULER
+                </span>
+              )}
+            </div>
           ))}
         </div>
 
@@ -280,78 +326,112 @@ export const FilterGallery: React.FC<FilterGalleryProps> = ({
         </div>
       </div>
 
-      {/* Filter Cards */}
-      {filteredEntries.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#054E78] p-4 text-xs font-bold text-[#CBE6FA]">
-          <span>{id.editor.filters.noMatch(query)}</span>
-          <BrickButton
-            label={id.editor.filters.showAll}
-            color="yellow"
-            size="xs"
-            studCount={2}
-            studRows={1}
-            onClick={() => {
-              setQuery('');
-              setCategory('all');
-            }}
-          />
-        </div>
-      ) : expanded ? (
-        <div
-          style={{ gap: 'var(--filter-thumb-gap)' }}
-          className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11"
-        >
-          {filteredEntries.map((entry) => (
-            <FilterCard
-              key={entry.id}
-              entry={entry}
-              selected={selected === entry.id}
-              onSelect={onSelect}
+      {/* Filter Cards + Optional Translucent Locked Overlay (for Basic package) */}
+      <div className="relative">
+        {filteredEntries.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#054E78] p-4 text-xs font-bold text-[#CBE6FA]">
+            <span>{id.editor.filters.noMatch(query)}</span>
+            <BrickButton
+              label={id.editor.filters.showAll}
+              color="yellow"
+              size="xs"
+              studCount={2}
+              studRows={1}
+              onClick={() => {
+                setQuery('');
+                setCategory('all');
+              }}
             />
-          ))}
-        </div>
-      ) : (
-        <div className="relative flex items-center gap-2">
-          <BrickButton
-            label=""
-            ariaLabel="Geser Filter ke kiri"
-            color="blue"
-            studCount={1}
-            studRows={1}
-            size="xs"
-            icon={<ChevronLeft className="h-4 w-4" />}
-            onClick={() => scrollCarousel(-360)}
-            className="hidden shrink-0 sm:inline-flex"
-          />
-
+          </div>
+        ) : expanded ? (
           <div
-            ref={carouselRef}
             style={{ gap: 'var(--filter-thumb-gap)' }}
-            className="no-scrollbar flex flex-1 items-stretch overflow-x-auto py-1.5"
+            className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11"
           >
             {filteredEntries.map((entry) => (
               <FilterCard
                 key={entry.id}
                 entry={entry}
-                selected={selected === entry.id}
-                onSelect={onSelect}
+                selected={!locked && selected === entry.id}
+                onSelect={handleSafeSelect}
               />
             ))}
           </div>
+        ) : (
+          <div className="relative flex items-center gap-2">
+            <BrickButton
+              label=""
+              ariaLabel="Geser Filter ke kiri"
+              color="blue"
+              studCount={1}
+              studRows={1}
+              size="xs"
+              icon={<ChevronLeft className="h-4 w-4" />}
+              onClick={() => scrollCarousel(-360)}
+              className="hidden shrink-0 sm:inline-flex"
+            />
 
-          <BrickButton
-            label=""
-            ariaLabel="Geser Filter ke kanan"
-            color="blue"
-            studCount={1}
-            studRows={1}
-            size="xs"
-            icon={<ChevronRight className="h-4 w-4" />}
-            onClick={() => scrollCarousel(360)}
-            className="hidden shrink-0 sm:inline-flex"
-          />
-        </div>
-      )}
+            <div
+              ref={carouselRef}
+              style={{ gap: 'var(--filter-thumb-gap)' }}
+              className="no-scrollbar flex flex-1 items-stretch overflow-x-auto py-1.5"
+            >
+              {filteredEntries.map((entry) => (
+                <FilterCard
+                  key={entry.id}
+                  entry={entry}
+                  selected={!locked && selected === entry.id}
+                  onSelect={handleSafeSelect}
+                />
+              ))}
+            </div>
+
+            <BrickButton
+              label=""
+              ariaLabel="Geser Filter ke kanan"
+              color="blue"
+              studCount={1}
+              studRows={1}
+              size="xs"
+              icon={<ChevronRight className="h-4 w-4" />}
+              onClick={() => scrollCarousel(360)}
+              className="hidden shrink-0 sm:inline-flex"
+            />
+          </div>
+        )}
+
+        {locked && (
+          <div
+            data-testid="filter-locked-overlay"
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.56)' }}
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 p-4 text-center"
+          >
+            <div className="flex h-12 w-12 items-center justify-center bg-[#FFCC13] text-[#17222C] shadow-[0_6px_16px_rgba(0,0,0,0.45)]">
+              <Lock className="h-7 w-7" />
+            </div>
+            <div className="font-display text-base font-black uppercase tracking-wider text-[#FFCC13] drop-shadow">
+              FILTER TERKUNCI
+            </div>
+            <p className="max-w-xs text-xs font-bold text-white drop-shadow">
+              Buka akses seluruh koleksi filter CekrekLabs
+            </p>
+            {onUnlockClick && (
+              <div className="mt-1">
+                <BrickButton
+                  testId="unlock-filters-cta"
+                  label="UNLOCK +5K"
+                  color="yellow"
+                  studCount={3}
+                  studRows={1}
+                  size="sm"
+                  icon={<Lock className="h-3.5 w-3.5" />}
+                  onClick={onUnlockClick}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 };
