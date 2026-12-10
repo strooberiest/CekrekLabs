@@ -36,8 +36,8 @@ export const SessionTimerBadge: React.FC = () => {
 
   const shouldDisplay = Boolean(
     selectedPackage &&
-      !selectedPackage.timerStoppedAt &&
-      isSessionTimerRoute(location.pathname),
+    !selectedPackage.timerStoppedAt &&
+    isSessionTimerRoute(location.pathname),
   );
 
   useEffect(() => {
