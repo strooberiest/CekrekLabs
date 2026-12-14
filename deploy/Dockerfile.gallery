@@ -1,0 +1,37 @@
+# CekrekLabs — Isolated Public Private-Gallery Service
+# Read-only, token-based unlisted gallery API & minimal gallery SPA shell.
+# Zero boothService, zero ffmpegService, zero paymentService, zero adminApi.
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV GALLERY_SERVER_HOST=0.0.0.0
+ENV GALLERY_SERVER_PORT=4177
+ENV CEKREKLABS_GALLERY_DIR=/app/.gallery-runtime
+
+# Pure Node.js built-ins only — no production node_modules needed for gallery serving
+COPY package.json ./package.json
+COPY server/envLoader.mjs ./server/envLoader.mjs
+COPY server/galleryStore.mjs ./server/galleryStore.mjs
+COPY server/galleryPublicServer.mjs ./server/galleryPublicServer.mjs
+COPY --from=builder /app/dist ./dist
+
+RUN mkdir -p /app/.gallery-runtime \
+  && chown -R node:node /app/.gallery-runtime
+
+USER node
+
+EXPOSE 4177
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:4177/healthz || exit 1
+
+CMD ["node", "server/galleryPublicServer.mjs"]

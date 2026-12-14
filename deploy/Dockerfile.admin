@@ -1,0 +1,37 @@
+# CekrekLabs — Isolated Public Admin & Catalog Sync Service
+# Contains ONLY admin/catalog server modules. Never bundles boothService,
+# paymentService, ffmpegService, camera/printer drivers, or frontend secrets.
+FROM node:20-alpine
+
+WORKDIR /app
+ENV NODE_ENV=production
+ENV ADMIN_SERVER_HOST=0.0.0.0
+ENV ADMIN_SERVER_PORT=4178
+ENV CEKREKLABS_ADMIN_DB_PATH=/app/.admin-runtime/cekreklabs.sqlite
+ENV CEKREKLABS_ADMIN_UPLOADS_DIR=/app/.admin-runtime/uploads
+ENV ADMIN_COOKIE_SECURE=true
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+# Copy ONLY the isolated admin/catalog server modules + CLI user bootstrapper
+COPY server/envLoader.mjs ./server/envLoader.mjs
+COPY server/adminDb.mjs ./server/adminDb.mjs
+COPY server/adminAuth.mjs ./server/adminAuth.mjs
+COPY server/cashCodeService.mjs ./server/cashCodeService.mjs
+COPY server/galleryStore.mjs ./server/galleryStore.mjs
+COPY server/adminApi.mjs ./server/adminApi.mjs
+COPY server/adminPublicServer.mjs ./server/adminPublicServer.mjs
+COPY scripts/create-super-admin.mjs ./scripts/create-super-admin.mjs
+
+RUN mkdir -p /app/.admin-runtime /app/.admin-runtime/uploads /app/.gallery-runtime \
+  && chown -R node:node /app/.admin-runtime /app/.gallery-runtime
+
+USER node
+
+EXPOSE 4178
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:4178/healthz || exit 1
+
+CMD ["node", "server/adminPublicServer.mjs"]

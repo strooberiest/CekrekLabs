@@ -1,0 +1,479 @@
+// @vitest-environment node
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  createAdminUser,
+  resetAdminLoginRateLimitForTesting,
+} from '../../server/adminAuth.mjs';
+import {
+  assertAdminSecretsConfigured,
+  resetAdminDbCacheForTesting,
+} from '../../server/adminDb.mjs';
+import { createAdminPublicServer } from '../../server/adminPublicServer.mjs';
+import { createPublicGalleryServer } from '../../server/galleryPublicServer.mjs';
+import { hashGalleryToken } from '../../server/galleryStore.mjs';
+
+function dispatchHttp(server, { method = 'GET', url = '/', headers = {}, body = null, ip = '127.0.0.1' }) {
+  return new Promise((resolve, reject) => {
+    const rawBody =
+      body === null || body === undefined
+        ? ''
+        : typeof body === 'string'
+          ? body
+          : JSON.stringify(body);
+    const req = Readable.from(rawBody ? [Buffer.from(rawBody, 'utf8')] : []);
+    req.method = method;
+    req.url = url;
+    req.headers = {};
+    for (const [k, v] of Object.entries(headers)) {
+      req.headers[k.toLowerCase()] = v;
+    }
+    if (body && typeof body === 'object' && !req.headers['content-type']) {
+      req.headers['content-type'] = 'application/json';
+    }
+    req.socket = { remoteAddress: ip, encrypted: false };
+
+    const chunks = [];
+    const resHeaders = {};
+    const res = new Writable({
+      write(chunk, _enc, cb) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        cb();
+      },
+    });
+    res.statusCode = 200;
+    res.setHeader = (k, v) => {
+      resHeaders[k.toLowerCase()] = v;
+    };
+    res.getHeader = (k) => resHeaders[k.toLowerCase()];
+    res.writeHead = (code, hdrs = {}) => {
+      res.statusCode = code;
+      for (const [k, v] of Object.entries(hdrs)) {
+        resHeaders[k.toLowerCase()] = v;
+      }
+      return res;
+    };
+    res.on('finish', () => {
+      const buffer = Buffer.concat(chunks);
+      const text = buffer.toString('utf8');
+      resolve({
+        status: res.statusCode,
+        headers: resHeaders,
+        buffer,
+        text,
+        json() {
+          return JSON.parse(text);
+        },
+      });
+    });
+    res.on('error', reject);
+
+    // Ensure Emitter compatibility
+    if (!(server instanceof EventEmitter)) {
+      reject(new Error('Expected http.Server instance'));
+      return;
+    }
+    server.emit('request', req, res);
+  });
+}
+
+describe('Isolated Public Admin & Private Gallery Services — Security & Boundary Verification', () => {
+  let tmpDir;
+  let adminDir;
+  let galleryDir;
+  let savedEnv;
+  let adminServer;
+  let galleryServer;
+
+  const TEST_SESSION_SECRET = 'ephemeral-test-session-secret-9f8e7d6c5b4a3210';
+  const TEST_ENCRYPTION_KEY = 'ephemeral-test-encryption-key-0123456789abcdef';
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cekreklabs-public-iso-'));
+    adminDir = path.join(tmpDir, 'admin-runtime');
+    galleryDir = path.join(tmpDir, 'gallery-hdd');
+    fs.mkdirSync(adminDir, { recursive: true });
+    fs.mkdirSync(path.join(galleryDir, 'galleries'), { recursive: true });
+    fs.mkdirSync(path.join(galleryDir, 'sessions'), { recursive: true });
+
+    savedEnv = {
+      CEKREKLABS_ADMIN_DB_PATH: process.env.CEKREKLABS_ADMIN_DB_PATH,
+      CEKREKLABS_ADMIN_UPLOADS_DIR: process.env.CEKREKLABS_ADMIN_UPLOADS_DIR,
+      CEKREKLABS_GALLERY_DIR: process.env.CEKREKLABS_GALLERY_DIR,
+      ADMIN_SESSION_SECRET: process.env.ADMIN_SESSION_SECRET,
+      ADMIN_ENCRYPTION_KEY: process.env.ADMIN_ENCRYPTION_KEY,
+      ADMIN_COOKIE_SECURE: process.env.ADMIN_COOKIE_SECURE,
+    };
+
+    process.env.CEKREKLABS_ADMIN_DB_PATH = path.join(adminDir, 'cekreklabs.sqlite');
+    process.env.CEKREKLABS_ADMIN_UPLOADS_DIR = path.join(adminDir, 'uploads');
+    process.env.CEKREKLABS_GALLERY_DIR = galleryDir;
+    process.env.ADMIN_SESSION_SECRET = TEST_SESSION_SECRET;
+    process.env.ADMIN_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
+    delete process.env.ADMIN_COOKIE_SECURE;
+
+    resetAdminDbCacheForTesting();
+    resetAdminLoginRateLimitForTesting();
+
+    adminServer = createAdminPublicServer();
+    galleryServer = createPublicGalleryServer();
+  });
+
+  afterEach(() => {
+    adminServer = null;
+    galleryServer = null;
+    resetAdminDbCacheForTesting();
+
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('fails closed when ADMIN_SESSION_SECRET or ADMIN_ENCRYPTION_KEY is missing or weak', () => {
+    expect(() => assertAdminSecretsConfigured({})).toThrow(/Fail-closed/i);
+    expect(() =>
+      assertAdminSecretsConfigured({
+        ADMIN_SESSION_SECRET: TEST_SESSION_SECRET,
+        ADMIN_ENCRYPTION_KEY: '',
+      }),
+    ).toThrow(/ADMIN_ENCRYPTION_KEY/);
+    expect(() =>
+      assertAdminSecretsConfigured({
+        ADMIN_SESSION_SECRET: 'change-me-please-123456',
+        ADMIN_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
+      }),
+    ).toThrow(/ADMIN_SESSION_SECRET/);
+
+    delete process.env.ADMIN_ENCRYPTION_KEY;
+    expect(() => createAdminPublicServer()).toThrow(/Fail-closed/i);
+  });
+
+  it('serves admin bootstrap-status, login, HttpOnly+Secure cookie, me, 401 guard, RBAC, and honest 501 for live booth sessions', async () => {
+    // 1. Healthcheck
+    const health = await dispatchHttp(adminServer, { method: 'GET', url: '/healthz' });
+    expect(health.status).toBe(200);
+    expect(health.json()).toEqual({ ok: true, service: 'cekreklabs-admin' });
+
+    // 2. Bootstrap status before any admin user exists
+    const bootEmpty = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/auth/bootstrap-status',
+    });
+    expect(bootEmpty.status).toBe(200);
+    expect(bootEmpty.json()).toEqual({ hasAdminUsers: false });
+
+    // 3. Unauthenticated admin endpoints strictly return 401
+    for (const protectedPath of [
+      '/api/admin/auth/me',
+      '/api/admin/overview',
+      '/api/admin/cash-codes',
+      '/api/admin/settings',
+      '/api/admin/users',
+      '/api/admin/audit-logs',
+    ]) {
+      const r = await dispatchHttp(adminServer, { method: 'GET', url: protectedPath });
+      expect(r.status).toBe(401);
+    }
+
+    // 4. Create SUPER_ADMIN and OPERATOR
+    const superUser = await createAdminUser({
+      username: 'owner_iso',
+      password: 'OwnerStrongPassword!99',
+      displayName: 'Owner Iso',
+      role: 'SUPER_ADMIN',
+    });
+    await createAdminUser({
+      username: 'kasir_iso',
+      password: 'KasirStrongPassword!99',
+      displayName: 'Kasir Iso',
+      role: 'OPERATOR',
+      actor: superUser,
+    });
+
+    const bootReady = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/auth/bootstrap-status',
+    });
+    expect(bootReady.json()).toEqual({ hasAdminUsers: true });
+
+    // 5. Login as OPERATOR with x-forwarded-proto: https to verify Secure cookie flag
+    const opLogin = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/auth/login',
+      headers: { 'x-forwarded-proto': 'https' },
+      body: { username: 'kasir_iso', password: 'KasirStrongPassword!99' },
+    });
+    expect(opLogin.status).toBe(200);
+    const opSetCookie = String(opLogin.headers['set-cookie'] || '');
+    expect(opSetCookie).toContain('HttpOnly');
+    expect(opSetCookie).toContain('SameSite=Lax');
+    expect(opSetCookie).toContain('Secure');
+    const opCookie = opSetCookie.split(';')[0];
+
+    const opMe = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/auth/me',
+      headers: { cookie: opCookie },
+    });
+    expect(opMe.status).toBe(200);
+    expect(opMe.json().user.username).toBe('kasir_iso');
+    expect(opMe.json().user.role).toBe('OPERATOR');
+
+    // 6. RBAC: OPERATOR cannot perform SUPER_ADMIN actions (403)
+    const opSettingsPut = await dispatchHttp(adminServer, {
+      method: 'PUT',
+      url: '/api/admin/settings',
+      headers: { cookie: opCookie },
+      body: { basicPrice: 99000 },
+    });
+    expect(opSettingsPut.status).toBe(403);
+
+    const opUsersGet = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/users',
+      headers: { cookie: opCookie },
+    });
+    expect(opUsersGet.status).toBe(403);
+
+    const opFreeCode = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/cash-codes',
+      headers: { cookie: opCookie },
+      body: { packageId: 'FREE', reason: 'Unauthorized test' },
+    });
+    expect(opFreeCode.status).toBe(403);
+
+    // 7. OPERATOR CAN create normal CASH code and view single-source SQLite overview
+    const opBasicCode = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/cash-codes',
+      headers: { cookie: opCookie },
+      body: { packageId: 'BASIC' },
+    });
+    expect(opBasicCode.status).toBe(201);
+    expect(opBasicCode.json().codeRecord.code).toMatch(/^\d{6}$/);
+
+    const overviewRes = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/overview',
+      headers: { cookie: opCookie },
+    });
+    expect(overviewRes.status).toBe(200);
+    const overview = overviewRes.json();
+    expect(overview.systemStatus.dataSource).toBe('admin-sqlite-only');
+    expect(overview.systemStatus.cameraOnline).toBeNull();
+    expect(overview.systemStatus.printerOnline).toBeNull();
+    expect(overview.systemStatus.boothConnected).toBe(false);
+    expect(overview.stats.activeCashCodesCount).toBe(1);
+    expect(overviewRes.text).not.toContain(TEST_SESSION_SECRET);
+    expect(overviewRes.text).not.toContain(TEST_ENCRYPTION_KEY);
+
+    // 8. Honest 501 for live booth session control in isolated public mode
+    const sessionsRes = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/sessions/active',
+      headers: { cookie: opCookie },
+    });
+    expect(sessionsRes.status).toBe(501);
+
+    // 9. SUPER_ADMIN can list users without leaking password hashes
+    const saLogin = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/auth/login',
+      body: { username: 'owner_iso', password: 'OwnerStrongPassword!99' },
+    });
+    expect(saLogin.status).toBe(200);
+    const saCookie = String(saLogin.headers['set-cookie'] || '').split(';')[0];
+
+    const saUsers = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/users',
+      headers: { cookie: saCookie },
+    });
+    expect(saUsers.status).toBe(200);
+    expect(saUsers.json().users.length).toBe(2);
+    expect(saUsers.text).not.toContain('$2a$');
+    expect(saUsers.text).not.toContain('$2b$');
+  });
+
+  it('serves /api/catalog/sync read-only with strictly public fields and zero secret/path leaks', async () => {
+    const postCatalog = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/catalog/sync',
+    });
+    expect(postCatalog.status).toBe(404);
+
+    const res = await dispatchHttp(adminServer, { method: 'GET', url: '/api/catalog/sync' });
+    expect(res.status).toBe(200);
+    const json = res.json();
+
+    expect(json.publicSettings.businessName).toBe('CekrekLabs');
+    expect(typeof json.publicSettings.basicPrice).toBe('number');
+    expect(typeof json.publicSettings.premiumPrice).toBe('number');
+    expect(Array.isArray(json.customFrames)).toBe(true);
+    expect(Array.isArray(json.filterOverrides)).toBe(true);
+
+    expect(json.publicSettings.printerConfig).toBeUndefined();
+    expect(json.publicSettings.cameraConfig).toBeUndefined();
+    expect(res.text).not.toContain(TEST_SESSION_SECRET);
+    expect(res.text).not.toContain(TEST_ENCRYPTION_KEY);
+    expect(res.text).not.toContain(tmpDir);
+    expect(res.text).not.toContain('BOOTH_OPERATOR_PIN');
+  });
+
+  it('serves valid private gallery token from explicit CEKREKLABS_GALLERY_DIR and blocks invalid tokens and non-gallery routes', async () => {
+    const validToken = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = hashGalleryToken(validToken);
+    const sessionId = 'sess-iso-gallery-001';
+    const sessionDir = path.join(galleryDir, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const samplePng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    fs.writeFileSync(path.join(sessionDir, 'digital.png'), samplePng);
+
+    const record = {
+      tokenHash,
+      sessionId,
+      frameName: 'Classic 4 Slot',
+      createdAt: Date.now() - 1000,
+      expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      galleryStatus: 'active',
+      uploadStatus: 'ready',
+      assets: [
+        {
+          key: 'framed-photo',
+          kind: 'framed_photo',
+          label: 'Foto Bingkai',
+          filename: 'Framed-Photo.png',
+          zipPath: 'CekrekLabs-Session/Framed-Photo.png',
+          relPath: 'digital.png',
+          mimeType: 'image/png',
+          size: samplePng.length,
+        },
+      ],
+    };
+    fs.writeFileSync(
+      path.join(galleryDir, 'galleries', `${tokenHash}.json`),
+      JSON.stringify(record, null, 2),
+    );
+
+    const gh = await dispatchHttp(galleryServer, { method: 'GET', url: '/healthz' });
+    expect(gh.status).toBe(200);
+
+    const metaRes = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${validToken}`,
+    });
+    expect(metaRes.status).toBe(200);
+    expect(metaRes.json().ok).toBe(true);
+    expect(metaRes.json().gallery.sessionId).toBe(sessionId);
+    expect(metaRes.json().gallery.assets.length).toBe(1);
+
+    const fileRes = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${validToken}/file/framed-photo`,
+    });
+    expect(fileRes.status).toBe(200);
+    expect(fileRes.headers['content-type']).toBe('image/png');
+    expect(fileRes.buffer).toEqual(samplePng);
+
+    const zipRes = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${validToken}/download-all`,
+    });
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers['content-type']).toBe('application/zip');
+    expect(zipRes.buffer.subarray(0, 2).toString('ascii')).toBe('PK');
+
+    const badShort = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: '/api/gallery/short',
+    });
+    expect(badShort.status).toBe(404);
+
+    const badUnknown = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${crypto.randomBytes(24).toString('base64url')}`,
+    });
+    expect(badUnknown.status).toBe(404);
+
+    const uploadAttempt = await dispatchHttp(galleryServer, {
+      method: 'POST',
+      url: `/api/gallery/${validToken}`,
+      body: { hack: true },
+    });
+    expect(uploadAttempt.status).toBe(405);
+
+    for (const p of [
+      '/',
+      '/admin',
+      '/admin/login',
+      '/booth',
+      '/frames',
+      '/payment',
+      '/api/admin/auth/me',
+      '/api/catalog/sync',
+      '/api/payments/config',
+    ]) {
+      const r = await dispatchHttp(galleryServer, { method: 'GET', url: p });
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it('strictly blocks all booth, camera, printer, media, SMTP, and internal payment routes on BOTH public servers', async () => {
+    const blockedRoutes = [
+      ['GET', '/api/booth/health'],
+      ['POST', '/api/booth/print'],
+      ['POST', '/api/booth/live-video'],
+      ['POST', '/api/booth/operator-pin'],
+      ['POST', '/api/booth/email'],
+      ['GET', '/api/admin/camera'],
+      ['PUT', '/api/admin/camera'],
+      ['GET', '/api/admin/printer'],
+      ['PUT', '/api/admin/printer'],
+      ['POST', '/api/admin/printer/test'],
+      ['GET', '/api/payments/config'],
+      ['POST', '/api/payments/orders'],
+      ['POST', '/api/payments/cash/redeem'],
+      ['POST', '/api/webhooks/fintar'],
+    ];
+
+    for (const [method, routePath] of blockedRoutes) {
+      const rAdmin = await dispatchHttp(adminServer, { method, url: routePath });
+      expect(rAdmin.status, `adminPublicServer should block ${method} ${routePath}`).toBe(404);
+
+      const rGallery = await dispatchHttp(galleryServer, { method, url: routePath });
+      expect(rGallery.status, `galleryPublicServer should block ${method} ${routePath}`).toBe(404);
+    }
+  });
+
+  it('verifies static module isolation: public admin and gallery entrypoints never import boothService or ffmpegService', () => {
+    const adminPublicSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'server/adminPublicServer.mjs'),
+      'utf8',
+    );
+    const galleryPublicSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'server/galleryPublicServer.mjs'),
+      'utf8',
+    );
+    const galleryStoreSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'server/galleryStore.mjs'),
+      'utf8',
+    );
+
+    for (const src of [adminPublicSrc, galleryPublicSrc, galleryStoreSrc]) {
+      expect(src).not.toMatch(/from\s+['"]\.\/boothService\.mjs['"]/);
+      expect(src).not.toMatch(/from\s+['"]\.\/ffmpegService\.mjs['"]/);
+      expect(src).not.toMatch(/from\s+['"]\.\/paymentService\.mjs['"]/);
+    }
+  });
+});

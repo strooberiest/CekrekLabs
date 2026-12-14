@@ -19,11 +19,15 @@ import {
   hashSecretValue,
   writeAdminAuditLog,
 } from './adminDb.mjs';
-import {
-  mintCashCodeBoothSession,
-  unlockFilterUpgradeViaCashCode,
-  unlockOvertimeViaCashCode,
-} from './paymentService.mjs';
+
+async function loadDefaultPaymentBridge() {
+  const mod = await import('./paymentService.mjs');
+  return {
+    mintCashCodeBoothSession: mod.mintCashCodeBoothSession,
+    unlockFilterUpgradeViaCashCode: mod.unlockFilterUpgradeViaCashCode,
+    unlockOvertimeViaCashCode: mod.unlockOvertimeViaCashCode,
+  };
+}
 
 const MAX_REDEEM_FAILURES = 8;
 const REDEEM_WINDOW_MS = 10 * 60 * 1000;
@@ -472,6 +476,7 @@ export async function redeemCashCode({
   targetSessionId = null,
   previousOrderId = null,
   ipAddress = '127.0.0.1',
+  paymentBridge = null,
 }) {
   const lock = checkRedeemLockout(ipAddress);
   if (lock.locked) {
@@ -600,10 +605,12 @@ export async function redeemCashCode({
 
   clearRedeemFailures(ipAddress);
 
+  const bridge = paymentBridge || (await loadDefaultPaymentBridge());
+
   // Activate filter upgrade, overtime unlock, OR mint booth session offline (zero Fintar API calls)
   if (claimedCode.package_id === 'FILTER_UPGRADE') {
     const resolvedSessionId = claimedCode.target_session_id || targetSessionId;
-    const updatedOrder = unlockFilterUpgradeViaCashCode({
+    const updatedOrder = bridge.unlockFilterUpgradeViaCashCode({
       sessionId: resolvedSessionId,
       operatorLabel: claimedCode.created_by_name,
       amount: Number(claimedCode.amount),
@@ -647,7 +654,7 @@ export async function redeemCashCode({
 
   if (claimedCode.package_id === 'OVERTIME') {
     const resolvedSessionId = claimedCode.target_session_id || targetSessionId;
-    const updatedOrder = unlockOvertimeViaCashCode({
+    const updatedOrder = bridge.unlockOvertimeViaCashCode({
       sessionId: resolvedSessionId,
       operatorLabel: claimedCode.created_by_name,
       amount: Number(claimedCode.amount),
@@ -696,7 +703,7 @@ export async function redeemCashCode({
         : 'BASIC'
       : claimedCode.package_id;
 
-  const minted = mintCashCodeBoothSession({
+  const minted = bridge.mintCashCodeBoothSession({
     packageId: effectivePkg,
     amount: Number(claimedCode.amount),
     paymentMethod: claimedCode.package_id === 'FREE' ? 'COMPLIMENTARY' : 'CASH',

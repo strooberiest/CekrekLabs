@@ -8,7 +8,7 @@
  */
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { getAdminDb, hashSecretValue, writeAdminAuditLog } from './adminDb.mjs';
+import { getAdminDb, hashSessionToken, writeAdminAuditLog } from './adminDb.mjs';
 
 export const ADMIN_COOKIE_NAME = 'cekreklabs_admin_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -51,10 +51,15 @@ export function parseCookies(cookieHeader) {
 }
 
 export function buildSessionCookieHeader(token, req, maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)) {
+  const explicitSecure = String(process.env.ADMIN_COOKIE_SECURE || '').trim().toLowerCase();
   const isHttps =
-    req?.headers?.['x-forwarded-proto'] === 'https' ||
-    Boolean(req?.socket?.encrypted) ||
-    process.env.NODE_ENV === 'production';
+    explicitSecure === 'true'
+      ? true
+      : explicitSecure === 'false'
+        ? false
+        : req?.headers?.['x-forwarded-proto'] === 'https' ||
+          Boolean(req?.socket?.encrypted) ||
+          process.env.NODE_ENV === 'production';
   const parts = [
     `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
@@ -219,7 +224,7 @@ export async function authenticateAdminLogin(req, username, password) {
   clearLoginFailures(rateKey);
 
   const rawToken = crypto.randomBytes(32).toString('hex');
-  const tokenHash = hashSecretValue(rawToken);
+  const tokenHash = hashSessionToken(rawToken);
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
   const sessionId = `adm-${now.toString(36)}-${crypto.randomBytes(5).toString('hex')}`;
@@ -262,7 +267,7 @@ export async function getAuthenticatedAdminFromRequest(req) {
   const rawToken = cookies[ADMIN_COOKIE_NAME];
   if (!rawToken || typeof rawToken !== 'string') return null;
 
-  const tokenHash = hashSecretValue(rawToken);
+  const tokenHash = hashSessionToken(rawToken);
   const db = await getAdminDb();
   const now = Date.now();
   const row = db.get(

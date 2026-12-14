@@ -29,6 +29,7 @@ import {
 } from './adminAuth.mjs';
 import {
   getAdminDb,
+  getAdminUploadsRoot,
   getAllAppSettings,
   updateAppSettings,
   writeAdminAuditLog,
@@ -45,21 +46,19 @@ import {
   buildLosslessZipBuffer,
   deleteGalleryPhysicallyByTokenHash,
   listAllGalleriesMetadata,
-} from './galleryService.mjs';
-import {
-  endActiveSessionManually,
-  extendActiveSessionTimer,
-  getAllPaymentOrdersSnapshot,
-  waiveOvertimeForSession,
-} from './paymentService.mjs';
+} from './galleryStore.mjs';
 
 const execFileAsync = promisify(execFile);
 
-const ROOT_DIR = process.cwd();
-const UPLOADS_ROOT = path.resolve(ROOT_DIR, '.booth-runtime', 'admin-uploads');
 const ALLOWED_UPLOAD_CATEGORIES = new Set(['frames', 'stickers', 'idols', 'luts', 'branding']);
 
-fs.mkdirSync(UPLOADS_ROOT, { recursive: true });
+let localPaymentServicePromise = null;
+async function loadLocalPaymentService() {
+  if (!localPaymentServicePromise) {
+    localPaymentServicePromise = import('./paymentService.mjs');
+  }
+  return localPaymentServicePromise;
+}
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.writeHead(statusCode, {
@@ -171,7 +170,7 @@ function saveValidatedImageUpload({ category, dataUrl, originalName, requirePngO
     );
   }
 
-  const dir = path.join(UPLOADS_ROOT, category);
+  const dir = path.join(getAdminUploadsRoot(), category);
   fs.mkdirSync(dir, { recursive: true });
   const safeStem = sanitizeFilenameBase(originalName).replace(/\.(png|webp|jpg|jpeg)$/i, '');
   const filename = `${safeStem}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}.${detected.ext}`;
@@ -202,7 +201,7 @@ function saveValidatedLutUpload({ contentText, originalName }) {
       { statusCode: 400 },
     );
   }
-  const dir = path.join(UPLOADS_ROOT, 'luts');
+  const dir = path.join(getAdminUploadsRoot(), 'luts');
   fs.mkdirSync(dir, { recursive: true });
   const safeStem = sanitizeFilenameBase(originalName).replace(/\.cube$/i, '');
   const filename = `${safeStem}-${Date.now().toString(36)}.cube`;
@@ -312,8 +311,16 @@ function toEpochMs(value) {
   return 0;
 }
 
-async function buildUnifiedTransactionsList({ mode = 'all', method = 'all', dateFrom = '', dateTo = '' } = {}) {
-  const orders = getAllPaymentOrdersSnapshot();
+async function buildUnifiedTransactionsList({
+  mode = 'all',
+  method = 'all',
+  dateFrom = '',
+  dateTo = '',
+  isolatedPublicMode = false,
+} = {}) {
+  const orders = isolatedPublicMode
+    ? []
+    : (await loadLocalPaymentService()).getAllPaymentOrdersSnapshot();
   const cashTxs = await listCashTransactions();
   const galleries = listAllGalleriesMetadata();
   const galleryBySession = new Map(galleries.map((g) => [g.sessionId, g]));
@@ -568,15 +575,25 @@ export async function hydrateSettingsEnvFromDb() {
   }
 }
 
-export async function handleAdminApiRequest(req, res) {
+export async function handleAdminApiRequest(req, res, options = {}) {
+  const isolatedPublicMode = Boolean(options?.isolatedPublicMode);
   const parsedUrl = parseUrl(req);
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
   const ipAddress = getClientIp(req);
 
   try {
-    // 1. Public customer endpoint: redeem 6-digit CASH code
+    // 1. Customer endpoint: redeem 6-digit CASH code
+    // In isolated public admin mode, payment/session state belongs to paymentPublicServer;
+    // do not mint split-brain local sessions here.
     if (pathname === '/api/payments/cash/redeem' && method === 'POST') {
+      if (isolatedPublicMode) {
+        sendJson(res, 501, {
+          error:
+            'Penukaran kode CASH memerlukan sinkronisasi satu sumber dengan layanan payment/booth dan tidak dijalankan pada adminPublicServer terisolasi.',
+        });
+        return true;
+      }
       const body = await readJsonBody(req, 64 * 1024);
       const result = await redeemCashCode({
         rawCode: body.code,
@@ -661,6 +678,7 @@ export async function handleAdminApiRequest(req, res) {
           overtimeToleranceSeconds: settings.overtimeToleranceSeconds,
           redVignetteSeconds: settings.redVignetteSeconds,
           overtimeFee: settings.overtimeFee,
+          filterUpgradeFee: settings.filterUpgradeFee,
           cashCodeExpiryMinutes: settings.cashCodeExpiryMinutes,
           galleryRetentionDays: settings.galleryRetentionDays,
           printCopies: settings.printCopies,
@@ -687,8 +705,9 @@ export async function handleAdminApiRequest(req, res) {
         sendJson(res, 404, { error: 'Not found' });
         return true;
       }
-      const targetPath = path.resolve(UPLOADS_ROOT, category, filename);
-      if (!targetPath.startsWith(path.resolve(UPLOADS_ROOT, category) + path.sep)) {
+      const uploadsRoot = getAdminUploadsRoot();
+      const targetPath = path.resolve(uploadsRoot, category, filename);
+      if (!targetPath.startsWith(path.resolve(uploadsRoot, category) + path.sep)) {
         sendJson(res, 403, { error: 'Forbidden' });
         return true;
       }
@@ -769,13 +788,24 @@ export async function handleAdminApiRequest(req, res) {
       const dateTo = parsedUrl.searchParams.get('to') || '';
       const mode = parsedUrl.searchParams.get('mode') || 'all';
 
-      const transactions = await buildUnifiedTransactionsList({ mode, dateFrom, dateTo });
+      const transactions = await buildUnifiedTransactionsList({
+        mode,
+        dateFrom,
+        dateTo,
+        isolatedPublicMode,
+      });
       const activeCodes = await listCashCodes({ status: 'ACTIVE' });
-      const orders = getAllPaymentOrdersSnapshot();
+      const orders = isolatedPublicMode
+        ? []
+        : (await loadLocalPaymentService()).getAllPaymentOrdersSnapshot();
       const galleries = listAllGalleriesMetadata();
       const settings = await getAllAppSettings();
-      const printerStatus = await detectLocalPrinters(settings.printerConfig?.printerName);
-      const cameraStatus = await detectLocalCameraHardware();
+      const printerStatus = isolatedPublicMode
+        ? { available: false, printers: [], activePrinter: null }
+        : await detectLocalPrinters(settings.printerConfig?.printerName);
+      const cameraStatus = isolatedPublicMode
+        ? { detectedCount: 0, devices: [], canonBridgeSupported: false }
+        : await detectLocalCameraHardware();
 
       const now = Date.now();
       const startOfToday = new Date();
@@ -907,11 +937,12 @@ export async function handleAdminApiRequest(req, res) {
           paymentMode: (process.env.FINTAR_MODE || 'test').trim().toLowerCase(),
           qrisEnabled: settings.qrisEnabled,
           cashEnabled: settings.cashEnabled,
-          cameraOnline: cameraStatus.detectedCount > 0,
-          cameraCount: cameraStatus.detectedCount,
-          printerOnline: printerStatus.printers.some((p) => p.online),
-          printerName: printerStatus.activePrinter,
-          boothConnected: true,
+          cameraOnline: isolatedPublicMode ? null : cameraStatus.detectedCount > 0,
+          cameraCount: isolatedPublicMode ? null : cameraStatus.detectedCount,
+          printerOnline: isolatedPublicMode ? null : printerStatus.printers.some((p) => p.online),
+          printerName: isolatedPublicMode ? null : printerStatus.activePrinter,
+          boothConnected: !isolatedPublicMode,
+          dataSource: isolatedPublicMode ? 'admin-sqlite-only' : 'booth-local-unified',
           galleriesTotal: galleries.length,
           galleriesReady: galleries.filter((g) => g.uploadStatus === 'ready').length,
         },
@@ -975,8 +1006,12 @@ export async function handleAdminApiRequest(req, res) {
         method: parsedUrl.searchParams.get('method') || 'all',
         dateFrom: parsedUrl.searchParams.get('from') || '',
         dateTo: parsedUrl.searchParams.get('to') || '',
+        isolatedPublicMode,
       });
-      sendJson(res, 200, { transactions });
+      sendJson(res, 200, {
+        transactions,
+        dataSource: isolatedPublicMode ? 'admin-sqlite-only' : 'booth-local-unified',
+      });
       return true;
     }
 
@@ -987,6 +1022,7 @@ export async function handleAdminApiRequest(req, res) {
         method: parsedUrl.searchParams.get('method') || 'all',
         dateFrom: parsedUrl.searchParams.get('from') || '',
         dateTo: parsedUrl.searchParams.get('to') || '',
+        isolatedPublicMode,
       });
 
       const headers = [
@@ -1052,7 +1088,15 @@ export async function handleAdminApiRequest(req, res) {
 
     // 9. Active Session Management
     if (pathname === '/api/admin/sessions/active' && method === 'GET') {
+      if (isolatedPublicMode) {
+        sendJson(res, 501, {
+          error:
+            'Kontrol sesi photobox aktif memerlukan koneksi langsung ke layanan payment/booth tunggal dan dinonaktifkan pada adminPublicServer terisolasi.',
+        });
+        return true;
+      }
       const now = Date.now();
+      const { getAllPaymentOrdersSnapshot } = await loadLocalPaymentService();
       const orders = getAllPaymentOrdersSnapshot();
       const galleries = listAllGalleriesMetadata();
       const galleryBySession = new Map(galleries.map((g) => [g.sessionId, g]));
@@ -1087,8 +1131,20 @@ export async function handleAdminApiRequest(req, res) {
       /^\/api\/admin\/sessions\/([a-zA-Z0-9_-]+)\/(extend|waive-overtime|end)$/,
     );
     if (sessionActionMatch && method === 'POST') {
+      if (isolatedPublicMode) {
+        sendJson(res, 501, {
+          error:
+            'Aksi sesi aktif (extend/waive-overtime/end) memerlukan koneksi ke state payment/booth tunggal dan dinonaktifkan pada adminPublicServer terisolasi.',
+        });
+        return true;
+      }
       const [, sessionId, action] = sessionActionMatch;
       const body = await readJsonBody(req, 16 * 1024);
+      const {
+        extendActiveSessionTimer,
+        waiveOvertimeForSession,
+        endActiveSessionManually,
+      } = await loadLocalPaymentService();
       if (action === 'extend') {
         const extraSeconds = Math.max(60, Math.min(3600, Number(body.extraSeconds || 300)));
         extendActiveSessionTimer(sessionId, extraSeconds, admin.displayName || admin.username);
@@ -1672,7 +1728,13 @@ export async function handleAdminApiRequest(req, res) {
       return true;
     }
 
-    // 15. Camera Settings & Hardware Detection
+    // 15. Camera Settings & Hardware Detection (disabled in isolatedPublicMode)
+    if (pathname === '/api/admin/camera' && (method === 'GET' || method === 'PUT')) {
+      if (isolatedPublicMode) {
+        sendJson(res, 404, { error: 'Not found.' });
+        return true;
+      }
+    }
     if (pathname === '/api/admin/camera' && method === 'GET') {
       const settings = await getAllAppSettings();
       const hardware = await detectLocalCameraHardware();
@@ -1696,7 +1758,16 @@ export async function handleAdminApiRequest(req, res) {
       return true;
     }
 
-    // 16. Printer Settings & Test Print
+    // 16. Printer Settings & Test Print (disabled in isolatedPublicMode)
+    if (
+      (pathname === '/api/admin/printer' && (method === 'GET' || method === 'PUT')) ||
+      (pathname === '/api/admin/printer/test' && method === 'POST')
+    ) {
+      if (isolatedPublicMode) {
+        sendJson(res, 404, { error: 'Not found.' });
+        return true;
+      }
+    }
     if (pathname === '/api/admin/printer' && method === 'GET') {
       const settings = await getAllAppSettings();
       const detected = await detectLocalPrinters(settings.printerConfig?.printerName);

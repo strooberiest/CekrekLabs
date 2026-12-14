@@ -1,0 +1,76 @@
+# CekrekLabs — Isolated Public Admin & Gallery Docker Compose Service Definitions
+#
+# Security guarantees:
+# - ZERO published host ports (`ports:` intentionally omitted); reachable ONLY via
+#   internal Docker network aliases (`admin-api`, `gallery-api`) from Nginx.
+# - Explicit durable bind mounts only (never mounts `.booth-runtime`, `/mnt/data`, or host `/`).
+# - `admin-api` fails closed if `ADMIN_SESSION_SECRET` or `ADMIN_ENCRYPTION_KEY` is missing.
+# - `gallery-api` mounts the dedicated gallery HDD directory read-only (`:ro`).
+
+services:
+  admin-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.admin
+    container_name: cekreklabs-admin-api
+    restart: unless-stopped
+    expose:
+      - "4178"
+    environment:
+      NODE_ENV: production
+      ADMIN_SERVER_HOST: 0.0.0.0
+      ADMIN_SERVER_PORT: "4178"
+      ADMIN_COOKIE_SECURE: "true"
+      CEKREKLABS_ADMIN_DB_PATH: /app/.admin-runtime/cekreklabs.sqlite
+      CEKREKLABS_ADMIN_UPLOADS_DIR: /app/.admin-runtime/uploads
+      CEKREKLABS_GALLERY_DIR: /app/.gallery-runtime
+      # Required secrets — inject from server environment / secret manager (NEVER commit values)
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?ADMIN_SESSION_SECRET is required}
+      ADMIN_ENCRYPTION_KEY: ${ADMIN_ENCRYPTION_KEY:?ADMIN_ENCRYPTION_KEY is required}
+      FINTAR_MODE: ${FINTAR_MODE:-live}
+    volumes:
+      # Durable SQLite DB + validated admin uploads (host folder owned by UID 1000 / node)
+      - ${HOST_ADMIN_RUNTIME_DIR:?Set HOST_ADMIN_RUNTIME_DIR}:/app/.admin-runtime
+      # Optional: mount dedicated gallery folder read-only for metadata visibility
+      # (change to :rw ONLY if SUPER_ADMIN remote physical deletion is required)
+      - ${HOST_GALLERY_HDD_DIR:?Set HOST_GALLERY_HDD_DIR}:/app/.gallery-runtime:ro
+    networks:
+      cekreklabs-internal:
+        aliases:
+          - admin-api
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+
+  gallery-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.gallery
+    container_name: cekreklabs-gallery-api
+    restart: unless-stopped
+    expose:
+      - "4177"
+    environment:
+      NODE_ENV: production
+      GALLERY_SERVER_HOST: 0.0.0.0
+      GALLERY_SERVER_PORT: "4177"
+      CEKREKLABS_GALLERY_DIR: /app/.gallery-runtime
+    volumes:
+      # Dedicated HDD folder for customer private galleries (strictly read-only in public container)
+      - ${HOST_GALLERY_HDD_DIR:?Set HOST_GALLERY_HDD_DIR}:/app/.gallery-runtime:ro
+    networks:
+      cekreklabs-internal:
+        aliases:
+          - gallery-api
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+
+networks:
+  cekreklabs-internal:
+    name: cekreklabs-internal
+    driver: bridge

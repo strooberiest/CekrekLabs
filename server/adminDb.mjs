@@ -62,20 +62,80 @@ export const DEFAULT_APP_SETTINGS = {
 let sqlJsModulePromise = null;
 const dbInstances = new Map();
 
-function getDbFilePath() {
+const PLACEHOLDER_SECRET_PATTERNS = [
+  /^change[-_ ]?me/i,
+  /^replace[-_ ]?with/i,
+  /^your[-_ ]?/i,
+  /^example/i,
+  /^default/i,
+  /^test[-_ ]?secret$/i,
+  /^secret$/i,
+];
+
+function isStrongConfiguredSecret(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 16) return false;
+  return !PLACEHOLDER_SECRET_PATTERNS.some((re) => re.test(trimmed));
+}
+
+export function assertAdminSecretsConfigured(env = process.env) {
+  const missing = [];
+  if (!isStrongConfiguredSecret(env.ADMIN_SESSION_SECRET)) {
+    missing.push('ADMIN_SESSION_SECRET');
+  }
+  if (!isStrongConfiguredSecret(env.ADMIN_ENCRYPTION_KEY)) {
+    missing.push('ADMIN_ENCRYPTION_KEY');
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `[cekreklabs-admin] Fail-closed: konfigurasi secret wajib tidak tersedia atau terlalu lemah (${missing.join(', ')}). Minimal 16 karakter acak.`,
+    );
+  }
+}
+
+export function getAdminDbFilePath() {
   if (process.env.CEKREKLABS_ADMIN_DB_PATH) {
     return path.resolve(process.env.CEKREKLABS_ADMIN_DB_PATH);
   }
   return path.join(DEFAULT_ADMIN_DIR, 'cekreklabs.sqlite');
 }
 
+export function getAdminUploadsRoot() {
+  if (process.env.CEKREKLABS_ADMIN_UPLOADS_DIR) {
+    return path.resolve(process.env.CEKREKLABS_ADMIN_UPLOADS_DIR);
+  }
+  if (process.env.CEKREKLABS_ADMIN_DB_PATH) {
+    return path.join(path.dirname(path.resolve(process.env.CEKREKLABS_ADMIN_DB_PATH)), 'uploads');
+  }
+  return path.resolve(ROOT_DIR, '.booth-runtime', 'admin-uploads');
+}
+
+function getDbFilePath() {
+  return getAdminDbFilePath();
+}
+
 function getEncryptionKey() {
-  const secret =
-    process.env.ADMIN_ENCRYPTION_KEY ||
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.FINTAR_WEBHOOK_SECRET ||
-    'cekreklabs-local-admin-db-key-v1';
-  return crypto.createHash('sha256').update(String(secret)).digest();
+  const secret = process.env.ADMIN_ENCRYPTION_KEY;
+  if (!isStrongConfiguredSecret(secret)) {
+    throw new Error(
+      '[cekreklabs-admin] ADMIN_ENCRYPTION_KEY wajib dikonfigurasi (minimal 16 karakter acak, tanpa fallback hardcoded).',
+    );
+  }
+  return crypto.createHash('sha256').update(String(secret).trim()).digest();
+}
+
+export function hashSessionToken(rawToken) {
+  const sessionSecret = process.env.ADMIN_SESSION_SECRET;
+  if (isStrongConfiguredSecret(sessionSecret)) {
+    return crypto
+      .createHmac('sha256', String(sessionSecret).trim())
+      .update(String(rawToken))
+      .digest('hex');
+  }
+  throw new Error(
+    '[cekreklabs-admin] ADMIN_SESSION_SECRET wajib dikonfigurasi (minimal 16 karakter acak).',
+  );
 }
 
 export function encryptSensitiveText(plainText) {

@@ -62,11 +62,17 @@ const VALID_1X1_PNG_DATA_URL =
 describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Management', () => {
   let tmpDir;
   let prevDbPath;
+  let prevSessionSecret;
+  let prevEncryptionKey;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cekreklabs-admin-test-'));
     prevDbPath = process.env.CEKREKLABS_ADMIN_DB_PATH;
+    prevSessionSecret = process.env.ADMIN_SESSION_SECRET;
+    prevEncryptionKey = process.env.ADMIN_ENCRYPTION_KEY;
     process.env.CEKREKLABS_ADMIN_DB_PATH = path.join(tmpDir, 'test.sqlite');
+    process.env.ADMIN_SESSION_SECRET = 'vitest-ephemeral-session-secret-0123456789abcdef';
+    process.env.ADMIN_ENCRYPTION_KEY = 'vitest-ephemeral-encryption-key-0123456789abcdef';
     resetAdminDbCacheForTesting();
     resetAdminLoginRateLimitForTesting();
     resetCashRedeemRateLimitForTesting();
@@ -76,6 +82,10 @@ describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Managemen
     resetAdminDbCacheForTesting();
     if (prevDbPath === undefined) delete process.env.CEKREKLABS_ADMIN_DB_PATH;
     else process.env.CEKREKLABS_ADMIN_DB_PATH = prevDbPath;
+    if (prevSessionSecret === undefined) delete process.env.ADMIN_SESSION_SECRET;
+    else process.env.ADMIN_SESSION_SECRET = prevSessionSecret;
+    if (prevEncryptionKey === undefined) delete process.env.ADMIN_ENCRYPTION_KEY;
+    else process.env.ADMIN_ENCRYPTION_KEY = prevEncryptionKey;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
