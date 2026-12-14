@@ -110,6 +110,8 @@ export const PaymentPage: React.FC = () => {
   const unlockTriggeredRef = useRef(false);
   const resumeAttemptedRef = useRef(false);
   const unlockTimerRef = useRef<number | null>(null);
+  const cashInputRef = useRef<HTMLInputElement | null>(null);
+  const cashSubmittingRef = useRef(false);
 
   const existingPaidOrderId =
     selectedPackage?.paymentStatus === 'paid' && selectedPackage.paidSessionToken
@@ -304,6 +306,101 @@ export const PaymentPage: React.FC = () => {
       }
     };
   }, [config, handleVerifiedUnlock, order, paymentTab, targetPackageId, verifyingExistingSession]);
+
+  const handleVerifyCashCode = useCallback(async () => {
+    if (!targetPackageId || cashCode.length !== 6 || cashSubmittingRef.current) return;
+    cashSubmittingRef.current = true;
+    setCashSubmitting(true);
+    setCashError(null);
+    try {
+      const res = await redeemCashPaymentCode({
+        code: cashCode,
+        packageId: targetPackageId,
+        previousOrderId: order?.orderId ?? null,
+      });
+      if (res.unlockedSession) {
+        handleVerifiedUnlock(res.unlockedSession);
+      }
+    } catch (err) {
+      setCashError(err instanceof Error ? err.message : 'Kode pembayaran tidak valid.');
+    } finally {
+      cashSubmittingRef.current = false;
+      setCashSubmitting(false);
+    }
+  }, [cashCode, handleVerifiedUnlock, order?.orderId, targetPackageId]);
+
+  // Auto-focus CASH 6-digit input when switching to CASH tab (without interfering with Operator PIN modal)
+  useEffect(() => {
+    if (paymentTab !== 'CASH' || operatorModalOpen || unlocked) return;
+    const focusTimer = window.setTimeout(() => {
+      cashInputRef.current?.focus({ preventScroll: true });
+    }, 30);
+    return () => window.clearTimeout(focusTimer);
+  }, [operatorModalOpen, paymentTab, unlocked]);
+
+  // Global physical keyboard & paste handler ONLY when CASH tab is active and no modal is open
+  useEffect(() => {
+    if (paymentTab !== 'CASH' || operatorModalOpen || unlocked) return;
+
+    const isOtherEditableTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target === cashInputRef.current) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isOtherEditableTarget(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        playBrickSnap(soundEnabled);
+        setCashError(null);
+        setCashCode((prev) => (prev.length < 6 ? prev + e.key : prev));
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        setCashError(null);
+        setCashCode((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        setCashError(null);
+        setCashCode('');
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (cashCode.length === 6 && !cashSubmittingRef.current) {
+          void handleVerifyCashCode();
+        }
+      }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (isOtherEditableTarget(e.target)) return;
+      const pasted = e.clipboardData?.getData('text') || '';
+      const digits = pasted.replace(/\D+/g, '').slice(0, 6);
+      if (!digits) return;
+      e.preventDefault();
+      if (cashSubmittingRef.current) return;
+      setCashError(null);
+      setCashCode(digits);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [cashCode.length, handleVerifyCashCode, operatorModalOpen, paymentTab, soundEnabled, unlocked]);
 
   // Render dynamic QRIS string (`payment.qr_string`) via `qrcode` library onto crisp white PNG data URL
   useEffect(() => {
@@ -772,14 +869,14 @@ export const PaymentPage: React.FC = () => {
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Payment Method Tabs (QRIS vs CASH 6-Digit Code) -> Verified Unlock */}
-          <div className="flex flex-col items-center justify-center bg-[#043C5E] p-5 sm:p-6 lg:col-span-7">
+          {/* RIGHT COLUMN: Top-aligned Payment Method Tabs (QRIS vs CASH 6-Digit Code) -> Verified Unlock */}
+          <div className="flex flex-col items-center justify-start bg-[#043C5E] p-5 sm:p-6 lg:col-span-7">
             {/* Payment Method Selector Tabs (hidden once unlocked; respects Admin QRIS/CASH toggles) */}
             {effectiveStatus !== 'succeeded' && (
               <div
                 role="tablist"
                 aria-label="Pilih metode pembayaran"
-                className={`mb-4 grid w-full max-w-md gap-2 ${
+                className={`mb-3.5 grid w-full max-w-md gap-2 ${
                   qrisEnabledSetting && cashEnabledSetting ? 'grid-cols-2' : 'grid-cols-1'
                 }`}
               >
@@ -844,55 +941,67 @@ export const PaymentPage: React.FC = () => {
               </div>
             )}
 
-            {/* CASH 6-DIGIT CODE PANEL (Zero Fintar API calls) */}
+            {/* CASH 6-DIGIT CODE PANEL (Zero Fintar API calls; unified physical keyboard + touchscreen keypad) */}
             {effectiveStatus !== 'succeeded' && paymentTab === 'CASH' && (
               <div
                 data-testid="payment-cash-panel"
-                className="flex w-full max-w-md flex-col items-center gap-4 text-center"
+                className="flex w-full max-w-md flex-col items-center gap-3.5 text-center"
               >
-                <div className="w-full bg-[#07273D] p-3.5 text-left text-xs text-[#D8EEFF]">
+                <div className="w-full bg-[#07273D] p-3 text-left text-xs text-[#D8EEFF]">
                   <p className="font-extrabold uppercase tracking-wider text-[#FFE673]">
                     Cara Pembayaran Tunai (CASH)
                   </p>
-                  <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4">
                     <li>
                       Bayar tunai sebesar{' '}
                       <strong className="text-white">{formatPackagePriceIdr(displayPrice)}</strong>{' '}
                       kepada petugas CekrekLabs.
                     </li>
-                    <li>Masukkan 6 digit kode pembayaran dari petugas di bawah ini.</li>
-                    <li>Tekan tombol <strong>Verifikasi Kode</strong> untuk langsung memulai sesi.</li>
+                    <li>Masukkan 6 digit kode pembayaran lewat keyboard atau keypad di bawah.</li>
+                    <li>Tekan <strong>Enter</strong> atau klik <strong>Verifikasi Kode</strong>.</li>
                   </ol>
                 </div>
 
-                {/* 6-Digit Display Boxes */}
+                {/* 6-Digit Display Boxes (clickable to focus physical keyboard input) */}
                 <div
                   data-testid="cash-code-display"
                   aria-label="Kode pembayaran 6 digit"
-                  className="grid w-full grid-cols-6 gap-2"
+                  onClick={() => cashInputRef.current?.focus()}
+                  className="grid w-full cursor-text grid-cols-6 gap-2"
                 >
-                  {[0, 1, 2, 3, 4, 5].map((idx) => (
-                    <div
-                      key={idx}
-                      className={`flex h-14 items-center justify-center border-2 font-mono text-2xl font-black ${cashCode[idx]
-                        ? 'border-[#FFCC13] bg-[#0B3654] text-[#FFCC13]'
-                        : 'border-[#1E5C85] bg-[#062236] text-[#5B8EB0]'
+                  {[0, 1, 2, 3, 4, 5].map((idx) => {
+                    const isFilled = Boolean(cashCode[idx]);
+                    const isActiveSlot = idx === cashCode.length && cashCode.length < 6;
+                    return (
+                      <div
+                        key={idx}
+                        data-active-slot={isActiveSlot ? 'true' : 'false'}
+                        className={`flex h-12 items-center justify-center border-2 font-mono text-2xl font-black transition-colors sm:h-13 ${
+                          isFilled
+                            ? 'border-[#FFCC13] bg-[#0B3654] text-[#FFCC13]'
+                            : isActiveSlot
+                              ? 'border-[#FFE673] bg-[#082E49] text-[#FFE673] ring-2 ring-[#FFCC13]/50'
+                              : 'border-[#1E5C85] bg-[#062236] text-[#5B8EB0]'
                         }`}
-                    >
-                      {cashCode[idx] ?? '•'}
-                    </div>
-                  ))}
+                      >
+                        {cashCode[idx] ?? (isActiveSlot ? '_' : '•')}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {/* Hidden accessible keyboard input for physical keyboard / tests */}
+                {/* Real focusable numeric input for physical keyboard, paste & screen readers */}
                 <input
+                  ref={cashInputRef}
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   aria-label="Input kode pembayaran 6 digit"
                   data-testid="cash-code-input"
                   value={cashCode}
                   onChange={(e) => {
+                    if (cashSubmittingRef.current) return;
                     const digits = e.target.value.replace(/\D+/g, '').slice(0, 6);
                     setCashCode(digits);
                     setCashError(null);
@@ -923,7 +1032,7 @@ export const PaymentPage: React.FC = () => {
                         setCashError(null);
                         setCashCode((prev) => (prev.length < 6 ? prev + digit : prev));
                       }}
-                      className="h-12 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50"
+                      className="h-11 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50 sm:h-12"
                     >
                       {digit}
                     </button>
@@ -937,7 +1046,7 @@ export const PaymentPage: React.FC = () => {
                       setCashCode('');
                       setCashError(null);
                     }}
-                    className="h-12 border-b-4 border-[#7A100E] bg-[#C9221F] font-display text-xs font-extrabold uppercase text-white hover:bg-[#DF2B28] active:translate-y-0.5 disabled:opacity-50"
+                    className="h-11 border-b-4 border-[#7A100E] bg-[#C9221F] font-display text-xs font-extrabold uppercase text-white hover:bg-[#DF2B28] active:translate-y-0.5 disabled:opacity-50 sm:h-12"
                   >
                     Hapus
                   </button>
@@ -950,7 +1059,7 @@ export const PaymentPage: React.FC = () => {
                       setCashError(null);
                       setCashCode((prev) => (prev.length < 6 ? prev + '0' : prev));
                     }}
-                    className="h-12 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50"
+                    className="h-11 border-b-4 border-[#041B2B] bg-[#0B3E61] font-mono text-xl font-black text-white shadow hover:bg-[#10517D] active:translate-y-0.5 disabled:opacity-50 sm:h-12"
                   >
                     0
                   </button>
@@ -964,7 +1073,7 @@ export const PaymentPage: React.FC = () => {
                       setCashCode((prev) => prev.slice(0, -1));
                       setCashError(null);
                     }}
-                    className="flex h-12 items-center justify-center border-b-4 border-[#041B2B] bg-[#082F4A] text-white hover:bg-[#0D4164] active:translate-y-0.5 disabled:opacity-50"
+                    className="flex h-11 items-center justify-center border-b-4 border-[#041B2B] bg-[#082F4A] text-white hover:bg-[#0D4164] active:translate-y-0.5 disabled:opacity-50 sm:h-12"
                   >
                     <Delete className="h-5 w-5" />
                   </button>
@@ -975,7 +1084,7 @@ export const PaymentPage: React.FC = () => {
                   color="yellow"
                   studCount={4}
                   studRows={1}
-                  size="lg"
+                  size="md"
                   className="w-full"
                   disabled={cashSubmitting || cashCode.length !== 6}
                   data-testid="verify-cash-code-btn"
@@ -986,27 +1095,7 @@ export const PaymentPage: React.FC = () => {
                       <CheckCircle2 className="h-5 w-5" />
                     )
                   }
-                  onClick={async () => {
-                    if (!targetPackageId || cashCode.length !== 6) return;
-                    setCashSubmitting(true);
-                    setCashError(null);
-                    try {
-                      const res = await redeemCashPaymentCode({
-                        code: cashCode,
-                        packageId: targetPackageId,
-                        previousOrderId: order?.orderId ?? null,
-                      });
-                      if (res.unlockedSession) {
-                        handleVerifiedUnlock(res.unlockedSession);
-                      }
-                    } catch (err) {
-                      setCashError(
-                        err instanceof Error ? err.message : 'Kode pembayaran tidak valid.',
-                      );
-                    } finally {
-                      setCashSubmitting(false);
-                    }
-                  }}
+                  onClick={() => void handleVerifyCashCode()}
                 />
               </div>
             )}

@@ -73,12 +73,26 @@ export function computeCoverCropRect(
   return { dx, dy, dw, dh };
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
+function loadImage(src: string, attempt = 0): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (/^https?:\/\//i.test(src)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Failed to load image: ${src.slice(0, 64)}`));
+    img.onerror = () => {
+      if (attempt < 2 && !src.startsWith('data:')) {
+        const retrySrc =
+          attempt === 1
+            ? `${src}${src.includes('?') ? '&' : '?'}r=${Date.now()}`
+            : src;
+        window.setTimeout(() => {
+          loadImage(retrySrc, attempt + 1).then(resolve, reject);
+        }, 250);
+        return;
+      }
+      reject(new Error(`Failed to load image: ${src.slice(0, 64)}`));
+    };
     img.src = src;
   });
 }

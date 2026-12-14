@@ -176,6 +176,8 @@ export function getGalleryConfig() {
     !/^https:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(
       publicBaseUrl,
     );
+  const isExplicitLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(publicBaseUrl);
+  const isUsableGalleryUrl = isPublicHttps || isExplicitLocalhost;
 
   const storageDriver = String(process.env.GALLERY_STORAGE_DRIVER || 'local')
     .trim()
@@ -184,8 +186,8 @@ export function getGalleryConfig() {
   return {
     retentionDays,
     retentionMs: Number.isFinite(retentionMs) ? retentionMs : SEVEN_DAYS_MS,
-    publicBaseUrl: isPublicHttps ? publicBaseUrl : null,
-    publicHostConfigured: isPublicHttps,
+    publicBaseUrl: isUsableGalleryUrl ? publicBaseUrl : null,
+    publicHostConfigured: isUsableGalleryUrl,
     storageDriver,
     s3Configured: Boolean(
       storageDriver === 's3' &&

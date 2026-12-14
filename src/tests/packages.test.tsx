@@ -596,4 +596,85 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     );
     expect(screen.getByRole('button', { name: /cetak foto/i })).not.toBeDisabled();
   });
+
+  it('aligns right payment card to top (no justify-center gap) and supports unified physical keyboard + touchscreen keypad CASH input', async () => {
+    let redeemCalls = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes('/api/catalog/sync')) {
+        return new Response(
+          JSON.stringify({ publicSettings: { qrisEnabled: true, cashEnabled: true } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/payments/config')) {
+        return new Response(
+          JSON.stringify({
+            paymentEnabled: true,
+            mode: 'test',
+            packages: {
+              BASIC: { packageId: 'BASIC', name: 'Tanpa Filter', price: 27000, durationSeconds: 600, filterEnabled: false },
+              PREMIUM: { packageId: 'PREMIUM', name: 'Dengan Filter', price: 30000, durationSeconds: 600, filterEnabled: true },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/payments/cash/redeem')) {
+        redeemCalls += 1;
+        return new Response(
+          JSON.stringify({ ok: false, error: 'Kode pembayaran tidak valid.' }),
+          { status: 404, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'skip' }), { status: 500 });
+    });
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/payment?pkg=BASIC']}>
+          <Routes>
+            <Route path="/payment" element={<PaymentPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      const cashTab = await screen.findByTestId('payment-tab-cash');
+      // Verify right card is top-aligned (`justify-start`), NEVER `justify-center`
+      const rightCard = cashTab.closest('div[class*="lg:col-span-7"]');
+      expect(rightCard?.className).toContain('justify-start');
+      expect(rightCard?.className).not.toContain('justify-center');
+
+      fireEvent.click(cashTab);
+      const input = (await screen.findByTestId('cash-code-input')) as HTMLInputElement;
+
+      // Type "012" + non-digits "ab" via physical keyboard, then "345" via touchscreen keypad
+      fireEvent.keyDown(window, { key: '0' });
+      fireEvent.keyDown(window, { key: 'a' });
+      fireEvent.keyDown(window, { key: '1' });
+      fireEvent.keyDown(window, { key: '2' });
+      fireEvent.click(screen.getByTestId('cash-keypad-3'));
+      fireEvent.click(screen.getByTestId('cash-keypad-4'));
+      fireEvent.click(screen.getByTestId('cash-keypad-5'));
+      expect(input.value).toBe('012345'); // Leading 0 preserved + unified state!
+
+      // Backspace removes 1 digit, Delete clears all
+      fireEvent.keyDown(window, { key: 'Backspace' });
+      expect(input.value).toBe('01234');
+      fireEvent.keyDown(window, { key: 'Delete' });
+      expect(input.value).toBe('');
+
+      // Enter submits once when 6 digits filled
+      for (const d of ['0', '9', '8', '7', '6', '5']) {
+        fireEvent.keyDown(window, { key: d });
+      }
+      expect(input.value).toBe('098765');
+      fireEvent.keyDown(window, { key: 'Enter' });
+      await waitFor(() => {
+        expect(redeemCalls).toBe(1);
+      });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
 });
