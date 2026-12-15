@@ -687,6 +687,42 @@ const files = fs
 const manifest = [];
 const skipped = [];
 
+// Featured frames shown at the very top of each related category.
+// Campus: 1 UNMUH Babel + strictly 1 per Prodi.
+const FEATURED_FRAME_IDS = new Set([
+  // Campus — Universitas Muhammadiyah (1) + 1 per Prodi (10)
+  'unmuh-babel-photostrip',
+  'ilkom-photostrip',
+  'english-photobooth-photostrip',
+  'hukum-bisnis-photostrip',
+  'kriminologi-photostrip',
+  'ksda-photostrip',
+  'manajemen-photostrip',
+  'matematika-photostrip',
+  'pgsd-photostrip',
+  'pjkr-varsity-photostrip',
+  'wirausaha-photostrip',
+  // Graduation
+  'graduation-photostrip',
+  'happy-graduation-blue',
+  // Character
+  'toy-story',
+  'minions-4',
+  'manga-photostrip',
+  // Aesthetic
+  '35mm-film-photostrip',
+  'coquette-photostrip',
+  'y2k-digicam-photostrip',
+  'besties-forever-photostrip',
+  // Polkadots
+  'pastel-cute-polkadot-frame',
+  'polkadots-red',
+  // Basic
+  'white-basic',
+  'blue-basic',
+  'black-basic',
+]);
+
 // Order: Campus -> Graduation -> Character -> Aesthetic -> Polkadots -> Basic
 const CATEGORY_ORDER = {
   Campus: 0,
@@ -725,6 +761,7 @@ for (const file of files) {
     brickColor: meta.brickColor,
     hasPermanentIdol: false,
     supportsIdolOverlay: true,
+    isFeatured: FEATURED_FRAME_IDS.has(meta.id),
     description: `${slots.length}-shot ${meta.category.toLowerCase()} photobooth frame (${width}×${height}px).`,
     tags: meta.tags,
     slotCount: slots.length,
@@ -740,6 +777,12 @@ manifest.sort((a, b) => {
   const ca = CATEGORY_ORDER[a.category] ?? 99;
   const cb = CATEGORY_ORDER[b.category] ?? 99;
   if (ca !== cb) return ca - cb;
+  const fa = a.isFeatured ? 0 : 1;
+  const fb = b.isFeatured ? 0 : 1;
+  if (fa !== fb) return fa - fb;
+  // Keep UNMUH Babel first inside Campus featured frames
+  if (a.id === 'unmuh-babel-photostrip') return -1;
+  if (b.id === 'unmuh-babel-photostrip') return 1;
   return a.name.localeCompare(b.name);
 });
 

@@ -76,7 +76,7 @@ export const FramesPage: React.FC = () => {
 
   const filteredFrames = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return FRAME_MANIFEST.filter((frame) => {
+    const list = FRAME_MANIFEST.filter((frame) => {
       if (activeCategory && frame.category.toLowerCase() !== activeCategory.toLowerCase()) {
         return false;
       }
@@ -101,7 +101,12 @@ export const FramesPage: React.FC = () => {
       }
       return true;
     });
-  }, [activeCategory, activeSubcategory, slotFilter, onlyFavorites, favoriteFrameIds, search]);
+    return [...list].sort((a, b) => {
+      const fa = a.isFeatured ? 0 : 1;
+      const fb = b.isFeatured ? 0 : 1;
+      return fa - fb;
+    });
+  }, [activeCategory, activeSubcategory, slotFilter, onlyFavorites, favoriteFrameIds, search, catalogTick]);
 
   useEffect(() => {
     if (previewId && !filteredFrames.some((f) => f.id === previewId)) {

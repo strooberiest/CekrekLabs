@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Heart } from 'lucide-react';
+import { Check, Heart, Star } from 'lucide-react';
 import { getBrickColorSpec, type BrickColorState, type BrickTone } from './palette';
 import { BrickStud } from './BrickStud';
 import type { FrameManifestItem } from '../../types/frame';
@@ -82,6 +82,21 @@ export const FrameCard: React.FC<FrameCardProps> = ({
           />
         ))}
       </div>
+
+      {/* Featured Badge (sharp LEGO yellow brick tag at top-left) */}
+      {frame.isFeatured && (
+        <span
+          style={{
+            backgroundColor: '#FFCC13',
+            color: '#17222C',
+            boxShadow: '2px 3px 6px rgba(4, 28, 52, 0.28)',
+          }}
+          className="pointer-events-none absolute left-4 top-8 z-10 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider"
+        >
+          <Star className="h-3 w-3 fill-current" />
+          UNGGULAN
+        </span>
+      )}
 
       {/* Favorite Mini Brick Toggle (red muted -> vivid when favorited) */}
       {onToggleFavorite && (

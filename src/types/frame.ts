@@ -32,6 +32,7 @@ export interface FrameManifestItem {
   slotRenderMode?: 'underlay' | 'overlay';
   hasPermanentIdol?: boolean;
   supportsIdolOverlay?: boolean;
+  isFeatured?: boolean;
   isDevelopmentPlaceholder?: boolean;
   description?: string;
   accentColor?: string;

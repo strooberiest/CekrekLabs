@@ -437,7 +437,7 @@ function runSchemaMigrations(db) {
             db.run(
               `INSERT OR REPLACE INTO custom_frames
                (id, name, category, file_path, public_url, width, height, print_size_preset, dpi, slots_json, sort_order, is_active, is_featured, version, created_at, updated_at)
-               VALUES (?, ?, ?, '', ?, ?, ?, '2x6', 300, ?, ?, 1, 0, 1, ?, ?)`,
+               VALUES (?, ?, ?, '', ?, ?, ?, '2x6', 300, ?, ?, 1, ?, 1, ?, ?)`,
               [
                 String(frame.id),
                 String(frame.name || frame.id),
@@ -447,6 +447,7 @@ function runSchemaMigrations(db) {
                 h,
                 JSON.stringify(normalizedSlots),
                 idx,
+                frame.isFeatured ? 1 : 0,
                 now,
                 now,
               ],
@@ -462,6 +463,36 @@ function runSchemaMigrations(db) {
     }
   } catch {
     // ignore built-in frame seed error
+  }
+
+  // One-time sync of featured flags & sort_order from src/data/frames.json (UNMUH + 1 per Prodi + category featured)
+  try {
+    const featStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'featured_frames_v2_seeded'`);
+    const alreadyFeatured = featStmt.step();
+    featStmt.free();
+    if (!alreadyFeatured) {
+      const manifestPath = path.resolve(ROOT_DIR, 'src', 'data', 'frames.json');
+      if (fs.existsSync(manifestPath)) {
+        const parsedFrames = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (Array.isArray(parsedFrames) && parsedFrames.length > 0) {
+          const now = Date.now();
+          parsedFrames.forEach((frame, idx) => {
+            if (!frame || !frame.id) return;
+            db.run(
+              `UPDATE custom_frames SET is_featured = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
+              [frame.isFeatured ? 1 : 0, idx, now, String(frame.id)],
+            );
+          });
+          db.run(
+            `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('featured_frames_v2_seeded', 'true', ?, 'system')`,
+            [now],
+          );
+          didMutate = true;
+        }
+      }
+    }
+  } catch {
+    // ignore featured frame seed error
   }
 
   // One-time migration: expand CHECK constraints on cash_transactions & cash_codes to allow FILTER_UPGRADE

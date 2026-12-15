@@ -1,5 +1,48 @@
 [
   {
+    "id": "unmuh-babel-photostrip",
+    "name": "UNMUH BABEL Photostrip",
+    "category": "Campus",
+    "subcategory": "UNMUH Babel",
+    "src": "/frames/unmuh-babel-photostrip.png",
+    "thumbnail": "/frames/unmuh-babel-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 28,
+        "y": 96,
+        "width": 157,
+        "height": 106
+      },
+      {
+        "x": 28,
+        "y": 213,
+        "width": 157,
+        "height": 108
+      },
+      {
+        "x": 28,
+        "y": 332,
+        "width": 157,
+        "height": 107
+      }
+    ],
+    "isFeatured": true
+  },
+  {
     "id": "english-photobooth-photostrip",
     "name": "English Photobooth Photostrip",
     "category": "Campus",
@@ -39,49 +82,8 @@
         "width": 167,
         "height": 130
       }
-    ]
-  },
-  {
-    "id": "english-photobooth-photostrip-2",
-    "name": "English Photobooth Photostrip #2",
-    "category": "Campus",
-    "subcategory": "Prodi",
-    "src": "/frames/english-photobooth-photostrip-2.png",
-    "thumbnail": "/frames/english-photobooth-photostrip-2.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 40,
-        "y": 67,
-        "width": 133,
-        "height": 117
-      },
-      {
-        "x": 40,
-        "y": 197,
-        "width": 133,
-        "height": 117
-      },
-      {
-        "x": 40,
-        "y": 327,
-        "width": 133,
-        "height": 106
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "hukum-bisnis-photostrip",
@@ -123,49 +125,8 @@
         "width": 157,
         "height": 113
       }
-    ]
-  },
-  {
-    "id": "hukum-bisnis-photostrip-2",
-    "name": "Hukum Bisnis Photostrip #2",
-    "category": "Campus",
-    "subcategory": "Hukum Bisnis",
-    "src": "/frames/hukum-bisnis-photostrip-2.png",
-    "thumbnail": "/frames/hukum-bisnis-photostrip-2.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "red",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 25,
-        "y": 96,
-        "width": 163,
-        "height": 111
-      },
-      {
-        "x": 25,
-        "y": 224,
-        "width": 163,
-        "height": 104
-      },
-      {
-        "x": 25,
-        "y": 344,
-        "width": 163,
-        "height": 105
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "ilkom-photostrip",
@@ -207,7 +168,8 @@
         "width": 154,
         "height": 141
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "kriminologi-photostrip",
@@ -249,7 +211,8 @@
         "width": 182,
         "height": 144
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "ksda-photostrip",
@@ -291,91 +254,8 @@
         "width": 213,
         "height": 164
       }
-    ]
-  },
-  {
-    "id": "ksda-photostrip-2",
-    "name": "KSDA Photostrip #2",
-    "category": "Campus",
-    "subcategory": "Prodi",
-    "src": "/frames/ksda-photostrip-2.png",
-    "thumbnail": "/frames/ksda-photostrip-2.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "green",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 40,
-        "y": 59,
-        "width": 133,
-        "height": 125
-      },
-      {
-        "x": 40,
-        "y": 201,
-        "width": 133,
-        "height": 123
-      },
-      {
-        "x": 40,
-        "y": 339,
-        "width": 133,
-        "height": 123
-      }
-    ]
-  },
-  {
-    "id": "manajemen",
-    "name": "Manajemen",
-    "category": "Campus",
-    "subcategory": "Bisnis & Manajemen",
-    "src": "/frames/manajemen.png",
-    "thumbnail": "/frames/manajemen.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
-    ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 23,
-        "y": 58,
-        "width": 167,
-        "height": 123
-      },
-      {
-        "x": 23,
-        "y": 195,
-        "width": 167,
-        "height": 124
-      },
-      {
-        "x": 23,
-        "y": 331,
-        "width": 167,
-        "height": 123
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "manajemen-photostrip",
@@ -417,7 +297,8 @@
         "width": 164,
         "height": 129
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "matematika-photostrip",
@@ -459,49 +340,8 @@
         "width": 149,
         "height": 140
       }
-    ]
-  },
-  {
-    "id": "pendidikan-jasmani-kesehatan-dan-rekreasi",
-    "name": "Pendidikan Jasmani Kesehatan Dan Rekreasi",
-    "category": "Campus",
-    "subcategory": "Pendidikan",
-    "src": "/frames/pendidikan-jasmani-kesehatan-dan-rekreasi.png",
-    "thumbnail": "/frames/pendidikan-jasmani-kesehatan-dan-rekreasi.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (664×1992px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 102,
-        "y": 146,
-        "width": 460,
-        "height": 458
-      },
-      {
-        "x": 102,
-        "y": 632,
-        "width": 460,
-        "height": 458
-      },
-      {
-        "x": 102,
-        "y": 1118,
-        "width": 486,
-        "height": 486
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "pgsd-photostrip",
@@ -543,49 +383,8 @@
         "width": 155,
         "height": 137
       }
-    ]
-  },
-  {
-    "id": "pjkr-photostrip",
-    "name": "PJKR Photostrip",
-    "category": "Campus",
-    "subcategory": "Pendidikan",
-    "src": "/frames/pjkr-photostrip.png",
-    "thumbnail": "/frames/pjkr-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 11,
-        "y": 38,
-        "width": 191,
-        "height": 144
-      },
-      {
-        "x": 11,
-        "y": 191,
-        "width": 191,
-        "height": 145
-      },
-      {
-        "x": 11,
-        "y": 344,
-        "width": 191,
-        "height": 148
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "pjkr-varsity-photostrip",
@@ -627,133 +426,8 @@
         "width": 153,
         "height": 117
       }
-    ]
-  },
-  {
-    "id": "startup-photostrip",
-    "name": "Startup Photostrip",
-    "category": "Campus",
-    "subcategory": "Bisnis & Manajemen",
-    "src": "/frames/startup-photostrip.png",
-    "thumbnail": "/frames/startup-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 13,
-        "y": 28,
-        "width": 187,
-        "height": 139
-      },
-      {
-        "x": 13,
-        "y": 174,
-        "width": 187,
-        "height": 139
-      },
-      {
-        "x": 13,
-        "y": 320,
-        "width": 187,
-        "height": 139
-      }
-    ]
-  },
-  {
-    "id": "unmuh-babel-photostrip",
-    "name": "UNMUH BABEL Photostrip",
-    "category": "Campus",
-    "subcategory": "UNMUH Babel",
-    "src": "/frames/unmuh-babel-photostrip.png",
-    "thumbnail": "/frames/unmuh-babel-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
-    ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 28,
-        "y": 96,
-        "width": 157,
-        "height": 106
-      },
-      {
-        "x": 28,
-        "y": 213,
-        "width": 157,
-        "height": 108
-      },
-      {
-        "x": 28,
-        "y": 332,
-        "width": 157,
-        "height": 107
-      }
-    ]
-  },
-  {
-    "id": "unmuh-babel-photostrip-2",
-    "name": "UNMUH BABEL Photostrip #2",
-    "category": "Campus",
-    "subcategory": "UNMUH Babel",
-    "src": "/frames/unmuh-babel-photostrip-2.png",
-    "thumbnail": "/frames/unmuh-babel-photostrip-2.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot campus photobooth frame (213×638px).",
-    "tags": [
-      "campus",
-      "unmuh",
-      "prodi",
-      "photostrip"
-    ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 47,
-        "y": 102,
-        "width": 120,
-        "height": 95
-      },
-      {
-        "x": 47,
-        "y": 211,
-        "width": 120,
-        "height": 95
-      },
-      {
-        "x": 47,
-        "y": 320,
-        "width": 120,
-        "height": 95
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "wirausaha-photostrip",
@@ -795,7 +469,352 @@
         "width": 173,
         "height": 124
       }
-    ]
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "english-photobooth-photostrip-2",
+    "name": "English Photobooth Photostrip #2",
+    "category": "Campus",
+    "subcategory": "Prodi",
+    "src": "/frames/english-photobooth-photostrip-2.png",
+    "thumbnail": "/frames/english-photobooth-photostrip-2.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 40,
+        "y": 67,
+        "width": 133,
+        "height": 117
+      },
+      {
+        "x": 40,
+        "y": 197,
+        "width": 133,
+        "height": 117
+      },
+      {
+        "x": 40,
+        "y": 327,
+        "width": 133,
+        "height": 106
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "hukum-bisnis-photostrip-2",
+    "name": "Hukum Bisnis Photostrip #2",
+    "category": "Campus",
+    "subcategory": "Hukum Bisnis",
+    "src": "/frames/hukum-bisnis-photostrip-2.png",
+    "thumbnail": "/frames/hukum-bisnis-photostrip-2.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 25,
+        "y": 96,
+        "width": 163,
+        "height": 111
+      },
+      {
+        "x": 25,
+        "y": 224,
+        "width": 163,
+        "height": 104
+      },
+      {
+        "x": 25,
+        "y": 344,
+        "width": 163,
+        "height": 105
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "ksda-photostrip-2",
+    "name": "KSDA Photostrip #2",
+    "category": "Campus",
+    "subcategory": "Prodi",
+    "src": "/frames/ksda-photostrip-2.png",
+    "thumbnail": "/frames/ksda-photostrip-2.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "green",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 40,
+        "y": 59,
+        "width": 133,
+        "height": 125
+      },
+      {
+        "x": 40,
+        "y": 201,
+        "width": 133,
+        "height": 123
+      },
+      {
+        "x": 40,
+        "y": 339,
+        "width": 133,
+        "height": 123
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "manajemen",
+    "name": "Manajemen",
+    "category": "Campus",
+    "subcategory": "Bisnis & Manajemen",
+    "src": "/frames/manajemen.png",
+    "thumbnail": "/frames/manajemen.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 23,
+        "y": 58,
+        "width": 167,
+        "height": 123
+      },
+      {
+        "x": 23,
+        "y": 195,
+        "width": 167,
+        "height": 124
+      },
+      {
+        "x": 23,
+        "y": 331,
+        "width": 167,
+        "height": 123
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "pendidikan-jasmani-kesehatan-dan-rekreasi",
+    "name": "Pendidikan Jasmani Kesehatan Dan Rekreasi",
+    "category": "Campus",
+    "subcategory": "Pendidikan",
+    "src": "/frames/pendidikan-jasmani-kesehatan-dan-rekreasi.png",
+    "thumbnail": "/frames/pendidikan-jasmani-kesehatan-dan-rekreasi.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (664×1992px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 102,
+        "y": 146,
+        "width": 460,
+        "height": 458
+      },
+      {
+        "x": 102,
+        "y": 632,
+        "width": 460,
+        "height": 458
+      },
+      {
+        "x": 102,
+        "y": 1118,
+        "width": 486,
+        "height": 486
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "pjkr-photostrip",
+    "name": "PJKR Photostrip",
+    "category": "Campus",
+    "subcategory": "Pendidikan",
+    "src": "/frames/pjkr-photostrip.png",
+    "thumbnail": "/frames/pjkr-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 11,
+        "y": 38,
+        "width": 191,
+        "height": 144
+      },
+      {
+        "x": 11,
+        "y": 191,
+        "width": 191,
+        "height": 145
+      },
+      {
+        "x": 11,
+        "y": 344,
+        "width": 191,
+        "height": 148
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "startup-photostrip",
+    "name": "Startup Photostrip",
+    "category": "Campus",
+    "subcategory": "Bisnis & Manajemen",
+    "src": "/frames/startup-photostrip.png",
+    "thumbnail": "/frames/startup-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 13,
+        "y": 28,
+        "width": 187,
+        "height": 139
+      },
+      {
+        "x": 13,
+        "y": 174,
+        "width": 187,
+        "height": 139
+      },
+      {
+        "x": 13,
+        "y": 320,
+        "width": 187,
+        "height": 139
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "unmuh-babel-photostrip-2",
+    "name": "UNMUH BABEL Photostrip #2",
+    "category": "Campus",
+    "subcategory": "UNMUH Babel",
+    "src": "/frames/unmuh-babel-photostrip-2.png",
+    "thumbnail": "/frames/unmuh-babel-photostrip-2.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot campus photobooth frame (213×638px).",
+    "tags": [
+      "campus",
+      "unmuh",
+      "prodi",
+      "photostrip"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 47,
+        "y": 102,
+        "width": 120,
+        "height": 95
+      },
+      {
+        "x": 47,
+        "y": 211,
+        "width": 120,
+        "height": 95
+      },
+      {
+        "x": 47,
+        "y": 320,
+        "width": 120,
+        "height": 95
+      }
+    ],
+    "isFeatured": false
   },
   {
     "id": "graduation-photostrip",
@@ -836,7 +855,8 @@
         "width": 166,
         "height": 126
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "happy-graduation-blue",
@@ -877,7 +897,8 @@
         "width": 534,
         "height": 518
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "happy-graduation-blue-pink",
@@ -918,7 +939,8 @@
         "width": 536,
         "height": 518
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "happy-graduation-pink-yellow",
@@ -959,7 +981,8 @@
         "width": 534,
         "height": 518
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "happy-graduation-red",
@@ -1000,7 +1023,8 @@
         "width": 534,
         "height": 518
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "happy-graduation-yellow-black",
@@ -1041,7 +1065,142 @@
         "width": 534,
         "height": 518
       }
-    ]
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "manga-photostrip",
+    "name": "MANGA Photostrip",
+    "category": "Character",
+    "subcategory": "Manga",
+    "src": "/frames/manga-photostrip.png",
+    "thumbnail": "/frames/manga-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot character photobooth frame (213×638px).",
+    "tags": [
+      "manga",
+      "anime",
+      "comic",
+      "character"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 26,
+        "y": 39,
+        "width": 161,
+        "height": 135
+      },
+      {
+        "x": 26,
+        "y": 200,
+        "width": 161,
+        "height": 136
+      },
+      {
+        "x": 26,
+        "y": 362,
+        "width": 161,
+        "height": 136
+      }
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "minions-4",
+    "name": "Minions 4",
+    "category": "Character",
+    "subcategory": "Minions",
+    "src": "/frames/minions-4.png",
+    "thumbnail": "/frames/minions-4.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "yellow",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "4-shot character photobooth frame (664×1992px).",
+    "tags": [
+      "minions",
+      "character",
+      "cute"
+    ],
+    "slotCount": 4,
+    "slots": [
+      {
+        "x": 110,
+        "y": 74,
+        "width": 440,
+        "height": 312
+      },
+      {
+        "x": 110,
+        "y": 460,
+        "width": 440,
+        "height": 310
+      },
+      {
+        "x": 110,
+        "y": 866,
+        "width": 440,
+        "height": 310
+      },
+      {
+        "x": 110,
+        "y": 1284,
+        "width": 440,
+        "height": 312
+      }
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "toy-story",
+    "name": "Toy Story",
+    "category": "Character",
+    "subcategory": "Toy Story",
+    "src": "/frames/toy-story.png",
+    "thumbnail": "/frames/toy-story.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "red",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot character photobooth frame (664×1992px).",
+    "tags": [
+      "toy story",
+      "pixar",
+      "disney",
+      "character"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 102,
+        "y": 364,
+        "width": 458,
+        "height": 284
+      },
+      {
+        "x": 102,
+        "y": 832,
+        "width": 458,
+        "height": 282
+      },
+      {
+        "x": 102,
+        "y": 1300,
+        "width": 458,
+        "height": 282
+      }
+    ],
+    "isFeatured": true
   },
   {
     "id": "blue-toy-story",
@@ -1089,96 +1248,8 @@
         "width": 312,
         "height": 418
       }
-    ]
-  },
-  {
-    "id": "manga-photostrip",
-    "name": "MANGA Photostrip",
-    "category": "Character",
-    "subcategory": "Manga",
-    "src": "/frames/manga-photostrip.png",
-    "thumbnail": "/frames/manga-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "red",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot character photobooth frame (213×638px).",
-    "tags": [
-      "manga",
-      "anime",
-      "comic",
-      "character"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 26,
-        "y": 39,
-        "width": 161,
-        "height": 135
-      },
-      {
-        "x": 26,
-        "y": 200,
-        "width": 161,
-        "height": 136
-      },
-      {
-        "x": 26,
-        "y": 362,
-        "width": 161,
-        "height": 136
-      }
-    ]
-  },
-  {
-    "id": "minions-4",
-    "name": "Minions 4",
-    "category": "Character",
-    "subcategory": "Minions",
-    "src": "/frames/minions-4.png",
-    "thumbnail": "/frames/minions-4.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "yellow",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "4-shot character photobooth frame (664×1992px).",
-    "tags": [
-      "minions",
-      "character",
-      "cute"
-    ],
-    "slotCount": 4,
-    "slots": [
-      {
-        "x": 110,
-        "y": 74,
-        "width": 440,
-        "height": 312
-      },
-      {
-        "x": 110,
-        "y": 460,
-        "width": 440,
-        "height": 310
-      },
-      {
-        "x": 110,
-        "y": 866,
-        "width": 440,
-        "height": 310
-      },
-      {
-        "x": 110,
-        "y": 1284,
-        "width": 440,
-        "height": 312
-      }
-    ]
+    "isFeatured": false
   },
   {
     "id": "minions-blue",
@@ -1219,7 +1290,8 @@
         "width": 506,
         "height": 504
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "minions-yellow",
@@ -1260,49 +1332,8 @@
         "width": 506,
         "height": 506
       }
-    ]
-  },
-  {
-    "id": "toy-story",
-    "name": "Toy Story",
-    "category": "Character",
-    "subcategory": "Toy Story",
-    "src": "/frames/toy-story.png",
-    "thumbnail": "/frames/toy-story.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "red",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot character photobooth frame (664×1992px).",
-    "tags": [
-      "toy story",
-      "pixar",
-      "disney",
-      "character"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 102,
-        "y": 364,
-        "width": 458,
-        "height": 284
-      },
-      {
-        "x": 102,
-        "y": 832,
-        "width": 458,
-        "height": 282
-      },
-      {
-        "x": 102,
-        "y": 1300,
-        "width": 458,
-        "height": 282
-      }
-    ]
+    "isFeatured": false
   },
   {
     "id": "35mm-film-photostrip",
@@ -1344,7 +1375,8 @@
         "width": 155,
         "height": 124
       }
-    ]
+    ],
+    "isFeatured": true
   },
   {
     "id": "besties-forever-photostrip",
@@ -1386,49 +1418,8 @@
         "width": 164,
         "height": 121
       }
-    ]
-  },
-  {
-    "id": "birthday-photobooth-photostrip",
-    "name": "Birthday Photobooth Photostrip",
-    "category": "Aesthetic",
-    "subcategory": "Moments",
-    "src": "/frames/birthday-photobooth-photostrip.png",
-    "thumbnail": "/frames/birthday-photobooth-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "orange",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot aesthetic photobooth frame (213×638px).",
-    "tags": [
-      "aesthetic",
-      "theme",
-      "photostrip",
-      "birthday"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 35,
-        "y": 79,
-        "width": 143,
-        "height": 117
-      },
-      {
-        "x": 35,
-        "y": 213,
-        "width": 143,
-        "height": 117
-      },
-      {
-        "x": 35,
-        "y": 346,
-        "width": 143,
-        "height": 117
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "coquette-photostrip",
@@ -1470,7 +1461,94 @@
         "width": 157,
         "height": 115
       }
-    ]
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "y2k-digicam-photostrip",
+    "name": "Y2K Digicam Photostrip",
+    "category": "Aesthetic",
+    "subcategory": "Y2K",
+    "src": "/frames/y2k-digicam-photostrip.png",
+    "thumbnail": "/frames/y2k-digicam-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot aesthetic photobooth frame (213×638px).",
+    "tags": [
+      "aesthetic",
+      "theme",
+      "photostrip",
+      "y2k"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 0,
+        "y": 111,
+        "width": 213,
+        "height": 141
+      },
+      {
+        "x": 0,
+        "y": 267,
+        "width": 213,
+        "height": 120
+      },
+      {
+        "x": 0,
+        "y": 402,
+        "width": 213,
+        "height": 145
+      }
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "birthday-photobooth-photostrip",
+    "name": "Birthday Photobooth Photostrip",
+    "category": "Aesthetic",
+    "subcategory": "Moments",
+    "src": "/frames/birthday-photobooth-photostrip.png",
+    "thumbnail": "/frames/birthday-photobooth-photostrip.png",
+    "width": 213,
+    "height": 638,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot aesthetic photobooth frame (213×638px).",
+    "tags": [
+      "aesthetic",
+      "theme",
+      "photostrip",
+      "birthday"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 35,
+        "y": 79,
+        "width": 143,
+        "height": 117
+      },
+      {
+        "x": 35,
+        "y": 213,
+        "width": 143,
+        "height": 117
+      },
+      {
+        "x": 35,
+        "y": 346,
+        "width": 143,
+        "height": 117
+      }
+    ],
+    "isFeatured": false
   },
   {
     "id": "date-night-photostrip",
@@ -1512,7 +1590,8 @@
         "width": 142,
         "height": 120
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "garden",
@@ -1560,7 +1639,8 @@
         "width": 476,
         "height": 328
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "ivory-photobooth-strip",
@@ -1602,7 +1682,8 @@
         "width": 175,
         "height": 119
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "photobooth-photostrip",
@@ -1644,7 +1725,8 @@
         "width": 156,
         "height": 129
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "photobooth-photostrip-2",
@@ -1686,7 +1768,8 @@
         "width": 151,
         "height": 116
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "photocard-deco-edition",
@@ -1728,7 +1811,8 @@
         "width": 152,
         "height": 96
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "travel-photostrip",
@@ -1770,7 +1854,8 @@
         "width": 142,
         "height": 117
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "tropical-boarding-pass-photostrip",
@@ -1812,7 +1897,8 @@
         "width": 198,
         "height": 179
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "vintage",
@@ -1860,7 +1946,8 @@
         "width": 616,
         "height": 392
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "y2k",
@@ -1902,7 +1989,8 @@
         "width": 636,
         "height": 432
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "y2k-cyber-photostrip",
@@ -1944,49 +2032,8 @@
         "width": 172,
         "height": 120
       }
-    ]
-  },
-  {
-    "id": "y2k-digicam-photostrip",
-    "name": "Y2K Digicam Photostrip",
-    "category": "Aesthetic",
-    "subcategory": "Y2K",
-    "src": "/frames/y2k-digicam-photostrip.png",
-    "thumbnail": "/frames/y2k-digicam-photostrip.png",
-    "width": 213,
-    "height": 638,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot aesthetic photobooth frame (213×638px).",
-    "tags": [
-      "aesthetic",
-      "theme",
-      "photostrip",
-      "y2k"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 0,
-        "y": 111,
-        "width": 213,
-        "height": 141
-      },
-      {
-        "x": 0,
-        "y": 267,
-        "width": 213,
-        "height": 120
-      },
-      {
-        "x": 0,
-        "y": 402,
-        "width": 213,
-        "height": 145
-      }
-    ]
+    "isFeatured": false
   },
   {
     "id": "pastel-cute-polkadot-frame",
@@ -2034,187 +2081,8 @@
         "width": 456,
         "height": 258
       }
-    ]
-  },
-  {
-    "id": "polkadots-blue",
-    "name": "Polkadots Blue",
-    "category": "Polkadots",
-    "subcategory": "Blue",
-    "src": "/frames/polkadots-blue.png",
-    "thumbnail": "/frames/polkadots-blue.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "5-shot polkadots photobooth frame (664×1992px).",
-    "tags": [
-      "polkadots",
-      "dots",
-      "cute",
-      "pattern"
     ],
-    "slotCount": 5,
-    "slots": [
-      {
-        "x": 312,
-        "y": 140,
-        "width": 238,
-        "height": 346
-      },
-      {
-        "x": 312,
-        "y": 500,
-        "width": 238,
-        "height": 348
-      },
-      {
-        "x": 312,
-        "y": 858,
-        "width": 238,
-        "height": 350
-      },
-      {
-        "x": 312,
-        "y": 1220,
-        "width": 238,
-        "height": 348
-      },
-      {
-        "x": 312,
-        "y": 1576,
-        "width": 238,
-        "height": 346
-      }
-    ]
-  },
-  {
-    "id": "polkadots-pink",
-    "name": "Polkadots Pink",
-    "category": "Polkadots",
-    "subcategory": "Pink",
-    "src": "/frames/polkadots-pink.png",
-    "thumbnail": "/frames/polkadots-pink.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "orange",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "5-shot polkadots photobooth frame (664×1992px).",
-    "tags": [
-      "polkadots",
-      "dots",
-      "cute",
-      "pattern"
-    ],
-    "slotCount": 5,
-    "slots": [
-      {
-        "x": 312,
-        "y": 140,
-        "width": 238,
-        "height": 346
-      },
-      {
-        "x": 312,
-        "y": 500,
-        "width": 238,
-        "height": 348
-      },
-      {
-        "x": 312,
-        "y": 858,
-        "width": 238,
-        "height": 350
-      },
-      {
-        "x": 312,
-        "y": 1220,
-        "width": 238,
-        "height": 348
-      },
-      {
-        "x": 312,
-        "y": 1576,
-        "width": 238,
-        "height": 346
-      }
-    ]
-  },
-  {
-    "id": "polkadots-pink-blue",
-    "name": "Polkadots Pink Blue",
-    "category": "Polkadots",
-    "subcategory": "Pink",
-    "src": "/frames/polkadots-pink-blue.png",
-    "thumbnail": "/frames/polkadots-pink-blue.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "orange",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "8-shot polkadots photobooth frame (664×1992px).",
-    "tags": [
-      "polkadots",
-      "dots",
-      "cute",
-      "pattern"
-    ],
-    "slotCount": 8,
-    "slots": [
-      {
-        "x": 344,
-        "y": 400,
-        "width": 270,
-        "height": 330
-      },
-      {
-        "x": 52,
-        "y": 568,
-        "width": 270,
-        "height": 332
-      },
-      {
-        "x": 342,
-        "y": 740,
-        "width": 272,
-        "height": 332
-      },
-      {
-        "x": 50,
-        "y": 910,
-        "width": 272,
-        "height": 332
-      },
-      {
-        "x": 344,
-        "y": 1080,
-        "width": 270,
-        "height": 332
-      },
-      {
-        "x": 52,
-        "y": 1250,
-        "width": 270,
-        "height": 332
-      },
-      {
-        "x": 342,
-        "y": 1420,
-        "width": 272,
-        "height": 332
-      },
-      {
-        "x": 50,
-        "y": 1590,
-        "width": 272,
-        "height": 332
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "polkadots-red",
@@ -2286,7 +2154,191 @@
         "width": 272,
         "height": 330
       }
-    ]
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "polkadots-blue",
+    "name": "Polkadots Blue",
+    "category": "Polkadots",
+    "subcategory": "Blue",
+    "src": "/frames/polkadots-blue.png",
+    "thumbnail": "/frames/polkadots-blue.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "5-shot polkadots photobooth frame (664×1992px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 5,
+    "slots": [
+      {
+        "x": 312,
+        "y": 140,
+        "width": 238,
+        "height": 346
+      },
+      {
+        "x": 312,
+        "y": 500,
+        "width": 238,
+        "height": 348
+      },
+      {
+        "x": 312,
+        "y": 858,
+        "width": 238,
+        "height": 350
+      },
+      {
+        "x": 312,
+        "y": 1220,
+        "width": 238,
+        "height": 348
+      },
+      {
+        "x": 312,
+        "y": 1576,
+        "width": 238,
+        "height": 346
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "polkadots-pink",
+    "name": "Polkadots Pink",
+    "category": "Polkadots",
+    "subcategory": "Pink",
+    "src": "/frames/polkadots-pink.png",
+    "thumbnail": "/frames/polkadots-pink.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "5-shot polkadots photobooth frame (664×1992px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 5,
+    "slots": [
+      {
+        "x": 312,
+        "y": 140,
+        "width": 238,
+        "height": 346
+      },
+      {
+        "x": 312,
+        "y": 500,
+        "width": 238,
+        "height": 348
+      },
+      {
+        "x": 312,
+        "y": 858,
+        "width": 238,
+        "height": 350
+      },
+      {
+        "x": 312,
+        "y": 1220,
+        "width": 238,
+        "height": 348
+      },
+      {
+        "x": 312,
+        "y": 1576,
+        "width": 238,
+        "height": 346
+      }
+    ],
+    "isFeatured": false
+  },
+  {
+    "id": "polkadots-pink-blue",
+    "name": "Polkadots Pink Blue",
+    "category": "Polkadots",
+    "subcategory": "Pink",
+    "src": "/frames/polkadots-pink-blue.png",
+    "thumbnail": "/frames/polkadots-pink-blue.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "orange",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "8-shot polkadots photobooth frame (664×1992px).",
+    "tags": [
+      "polkadots",
+      "dots",
+      "cute",
+      "pattern"
+    ],
+    "slotCount": 8,
+    "slots": [
+      {
+        "x": 344,
+        "y": 400,
+        "width": 270,
+        "height": 330
+      },
+      {
+        "x": 52,
+        "y": 568,
+        "width": 270,
+        "height": 332
+      },
+      {
+        "x": 342,
+        "y": 740,
+        "width": 272,
+        "height": 332
+      },
+      {
+        "x": 50,
+        "y": 910,
+        "width": 272,
+        "height": 332
+      },
+      {
+        "x": 344,
+        "y": 1080,
+        "width": 270,
+        "height": 332
+      },
+      {
+        "x": 52,
+        "y": 1250,
+        "width": 270,
+        "height": 332
+      },
+      {
+        "x": 342,
+        "y": 1420,
+        "width": 272,
+        "height": 332
+      },
+      {
+        "x": 50,
+        "y": 1590,
+        "width": 272,
+        "height": 332
+      }
+    ],
+    "isFeatured": false
   },
   {
     "id": "polkadots-yellow-pink",
@@ -2358,7 +2410,8 @@
         "width": 270,
         "height": 330
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "black-basic",
@@ -2400,49 +2453,8 @@
         "width": 568,
         "height": 568
       }
-    ]
-  },
-  {
-    "id": "blue",
-    "name": "Blue",
-    "category": "Basic",
-    "subcategory": "Color",
-    "src": "/frames/blue.png",
-    "thumbnail": "/frames/blue.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "blue",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot basic photobooth frame (664×1992px).",
-    "tags": [
-      "basic",
-      "minimal",
-      "solid",
-      "blue"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 48,
-        "y": 66,
-        "width": 568,
-        "height": 568
-      },
-      {
-        "x": 48,
-        "y": 712,
-        "width": 568,
-        "height": 568
-      },
-      {
-        "x": 48,
-        "y": 1360,
-        "width": 568,
-        "height": 568
-      }
-    ]
+    "isFeatured": true
   },
   {
     "id": "blue-basic",
@@ -2484,7 +2496,94 @@
         "width": 470,
         "height": 470
       }
-    ]
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "white-basic",
+    "name": "White Basic",
+    "category": "Basic",
+    "subcategory": "Monochrome & Neutral",
+    "src": "/frames/white-basic.png",
+    "thumbnail": "/frames/white-basic.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "green",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (664×1992px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "white"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 98,
+        "y": 144,
+        "width": 470,
+        "height": 470
+      },
+      {
+        "x": 98,
+        "y": 632,
+        "width": 470,
+        "height": 470
+      },
+      {
+        "x": 98,
+        "y": 1120,
+        "width": 470,
+        "height": 470
+      }
+    ],
+    "isFeatured": true
+  },
+  {
+    "id": "blue",
+    "name": "Blue",
+    "category": "Basic",
+    "subcategory": "Color",
+    "src": "/frames/blue.png",
+    "thumbnail": "/frames/blue.png",
+    "width": 664,
+    "height": 1992,
+    "slotRenderMode": "underlay",
+    "brickColor": "blue",
+    "hasPermanentIdol": false,
+    "supportsIdolOverlay": true,
+    "description": "3-shot basic photobooth frame (664×1992px).",
+    "tags": [
+      "basic",
+      "minimal",
+      "solid",
+      "blue"
+    ],
+    "slotCount": 3,
+    "slots": [
+      {
+        "x": 48,
+        "y": 66,
+        "width": 568,
+        "height": 568
+      },
+      {
+        "x": 48,
+        "y": 712,
+        "width": 568,
+        "height": 568
+      },
+      {
+        "x": 48,
+        "y": 1360,
+        "width": 568,
+        "height": 568
+      }
+    ],
+    "isFeatured": false
   },
   {
     "id": "brown",
@@ -2526,7 +2625,8 @@
         "width": 568,
         "height": 568
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "brown-2",
@@ -2574,7 +2674,8 @@
         "width": 614,
         "height": 392
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "pink-basic",
@@ -2616,7 +2717,8 @@
         "width": 468,
         "height": 468
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "red",
@@ -2658,7 +2760,8 @@
         "width": 568,
         "height": 568
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "red-basic",
@@ -2700,7 +2803,8 @@
         "width": 468,
         "height": 468
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "white",
@@ -2742,49 +2846,8 @@
         "width": 570,
         "height": 568
       }
-    ]
-  },
-  {
-    "id": "white-basic",
-    "name": "White Basic",
-    "category": "Basic",
-    "subcategory": "Monochrome & Neutral",
-    "src": "/frames/white-basic.png",
-    "thumbnail": "/frames/white-basic.png",
-    "width": 664,
-    "height": 1992,
-    "slotRenderMode": "underlay",
-    "brickColor": "green",
-    "hasPermanentIdol": false,
-    "supportsIdolOverlay": true,
-    "description": "3-shot basic photobooth frame (664×1992px).",
-    "tags": [
-      "basic",
-      "minimal",
-      "solid",
-      "white"
     ],
-    "slotCount": 3,
-    "slots": [
-      {
-        "x": 98,
-        "y": 144,
-        "width": 470,
-        "height": 470
-      },
-      {
-        "x": 98,
-        "y": 632,
-        "width": 470,
-        "height": 470
-      },
-      {
-        "x": 98,
-        "y": 1120,
-        "width": 470,
-        "height": 470
-      }
-    ]
+    "isFeatured": false
   },
   {
     "id": "yellow-basic",
@@ -2826,7 +2889,8 @@
         "width": 570,
         "height": 568
       }
-    ]
+    ],
+    "isFeatured": false
   },
   {
     "id": "yellow-basic-2",
@@ -2868,6 +2932,7 @@
         "width": 470,
         "height": 468
       }
-    ]
+    ],
+    "isFeatured": false
   }
 ]
