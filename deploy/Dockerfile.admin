@@ -23,6 +23,7 @@ COPY server/galleryStore.mjs ./server/galleryStore.mjs
 COPY server/adminApi.mjs ./server/adminApi.mjs
 COPY server/adminPublicServer.mjs ./server/adminPublicServer.mjs
 COPY scripts/create-super-admin.mjs ./scripts/create-super-admin.mjs
+COPY src/data/frames.json ./src/data/frames.json
 
 RUN mkdir -p /app/.admin-runtime /app/.admin-runtime/uploads /app/.gallery-runtime \
   && chown -R node:node /app/.admin-runtime /app/.gallery-runtime

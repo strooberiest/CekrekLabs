@@ -10,7 +10,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const SRC_DIR = path.resolve(process.cwd(), 'assets/bingkai');
+const argSrcIdx = process.argv.indexOf('--src');
+const SRC_DIR = path.resolve(
+  process.cwd(),
+  argSrcIdx >= 0 && process.argv[argSrcIdx + 1] ? process.argv[argSrcIdx + 1] : 'assets/bingkai-v2',
+);
 const OUT_DIR = path.resolve(process.cwd(), 'public/frames');
 const MANIFEST_PATH = path.resolve(process.cwd(), 'src/data/frames.json');
 
@@ -156,15 +160,19 @@ function encodePNG(width, height, rgba) {
   ]);
 }
 
-// Strict detector for Canva placeholder sky-blue gradient + light/dark green hills
-// Canva sky gradient is specifically R: 194..246, G: 230..253, B: 253..255 (never eats pale-blue frame borders like 185,240,252 or 212,227,242)
-function isCanvaSkyOrHill(r, g, b, a) {
+// Strict detector for Canva placeholder sky-blue gradient + light/dark green hills.
+// For 664x1992 frames, keep strict bounds (never eats pale-blue frame borders like 185,240,252).
+// For 213x638 strips, tolerate subtle Canva template color grading & brighter cyan sky.
+function isCanvaSkyOrHill(r, g, b, a, relaxedSmallStrip = false) {
   if (a < 200) return false;
-  // Canva sky: crisp bright sky-blue gradient (B >= 253)
+  if (relaxedSmallStrip) {
+    const isSky = b >= 220 && g >= 200 && r >= 120 && r <= 248 && b - r >= 8 && b >= g - 2;
+    const isLightHill = g >= 150 && r >= 100 && r <= 220 && b >= 45 && b <= 165 && g - b >= 40 && g >= r + 6;
+    const isDarkHill = g >= 95 && g <= 195 && r >= 65 && r <= 165 && b <= 90 && g - r >= 12 && g - b >= 50;
+    return isSky || isLightHill || isDarkHill;
+  }
   const isSky = b >= 253 && g >= 230 && r >= 194 && r <= 246 && b - r >= 9 && b >= g;
-  // Canva light green hill
   const isLightHill = g >= 170 && r >= 140 && r <= 218 && b >= 60 && b <= 165 && g - b >= 55 && g >= r + 10;
-  // Canva dark olive green hill
   const isDarkHill = g >= 110 && g <= 190 && r >= 80 && r <= 160 && b <= 70 && g - r >= 14 && g - b >= 75;
   return isSky || isLightHill || isDarkHill;
 }
@@ -178,10 +186,12 @@ function isCanvaCloud(r, g, b, a) {
 }
 
 function detectAndProcessSlots(width, height, rgba) {
-  // 1) Find Canva sky+hill connected components (at step=2 for speed)
-  const step = 2;
+  // 1) Find Canva sky+hill connected components (adaptive step for 213x638 vs 664x1992 frames)
+  const relaxedSmallStrip = width <= 320;
+  const step = relaxedSmallStrip ? 1 : 2;
   const gw = Math.ceil(width / step);
   const gh = Math.ceil(height / step);
+  const minGridCount = Math.max(250, Math.floor(gw * gh * 0.014));
   const mask = new Uint8Array(gw * gh);
 
   for (let gy = 0; gy < gh; gy++) {
@@ -189,7 +199,7 @@ function detectAndProcessSlots(width, height, rgba) {
     for (let gx = 0; gx < gw; gx++) {
       const x = Math.min(width - 1, gx * step);
       const p = (y * width + x) * 4;
-      if (isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3])) {
+      if (isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3], relaxedSmallStrip)) {
         mask[gy * gw + gx] = 1;
       }
     }
@@ -231,7 +241,7 @@ function detectAndProcessSlots(width, height, rgba) {
 
     const w = (maxX - minX + 1) * step;
     const h = (maxY - minY + 1) * step;
-    if (w >= width * 0.25 && h >= height * 0.1 && count > 1800) {
+    if (w >= width * 0.25 && h >= height * 0.09 && count >= minGridCount) {
       rawSlots.push({
         x: Math.max(0, minX * step - 2),
         y: Math.max(0, minY * step - 2),
@@ -309,7 +319,7 @@ function detectAndProcessSlots(width, height, rgba) {
         }
         const w = (maxX - minX + 1) * step;
         const h = (maxY - minY + 1) * step;
-        if (!touchesEdge && w >= width * 0.25 && h >= height * 0.09 && count > 1800) {
+        if (!touchesEdge && w >= width * 0.25 && h >= height * 0.09 && count >= minGridCount) {
           const boxX = minX * step;
           const boxY = minY * step;
           // Split vertically if a horizontal light/dashed divider separates stacked slots (e.g. POLKADOTS 4)
@@ -368,6 +378,46 @@ function detectAndProcessSlots(width, height, rgba) {
     return { slots: fallback, processedCanva: fallback.length > 0 };
   }
 
+  // Split vertically touching Canva slots (e.g. y2k.png where green hill directly touches next slot's blue sky)
+  const splitMerged = [];
+  for (const s of merged) {
+    if (s.height > s.width * 1.35) {
+      const cuts = [s.y];
+      const minBandH = Math.max(40, Math.floor(height * 0.12));
+      for (let y = s.y + minBandH; y < s.y + s.height - minBandH; y++) {
+        let prevGreen = 0;
+        let nextBlue = 0;
+        const sampleW = Math.max(1, Math.floor(s.width / 2));
+        for (let lx = 0; lx < s.width; lx += 2) {
+          const pPrev = ((y - 2) * width + (s.x + lx)) * 4;
+          const pNext = ((y + 2) * width + (s.x + lx)) * 4;
+          if (rgba[pPrev + 1] > rgba[pPrev + 2] + 40 && rgba[pPrev + 1] >= rgba[pPrev] + 8) prevGreen++;
+          if (rgba[pNext + 2] >= 220 && rgba[pNext + 2] > rgba[pNext] + 8) nextBlue++;
+        }
+        if (prevGreen / sampleW > 0.55 && nextBlue / sampleW > 0.55) {
+          if (y - cuts[cuts.length - 1] >= minBandH) {
+            cuts.push(y);
+          }
+        }
+      }
+      cuts.push(s.y + s.height);
+      if (cuts.length > 2) {
+        for (let i = 0; i < cuts.length - 1; i++) {
+          splitMerged.push({
+            x: s.x,
+            y: cuts[i],
+            width: s.width,
+            height: cuts[i + 1] - cuts[i],
+          });
+        }
+        continue;
+      }
+    }
+    splitMerged.push(s);
+  }
+  merged.length = 0;
+  merged.push(...splitMerged);
+
   // Normalize all slots in a vertical strip to the widest slot's X/width if they are aligned
   if (merged.length >= 2) {
     const xs = merged.map((s) => s.x);
@@ -399,7 +449,7 @@ function detectAndProcessSlots(width, height, rgba) {
       for (let lx = 0; lx < sw; lx++) {
         const idx = ly * sw + lx;
         const p = ((s.y + ly) * width + (s.x + lx)) * 4;
-        if (isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3])) {
+        if (isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3], relaxedSmallStrip)) {
           vis[idx] = 1;
           q[tail++] = idx;
         }
@@ -423,7 +473,7 @@ function detectAndProcessSlots(width, height, rgba) {
         const ny = (nb / sw) | 0;
         const p = ((s.y + ny) * width + (s.x + nx)) * 4;
         if (
-          isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3]) ||
+          isCanvaSkyOrHill(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3], relaxedSmallStrip) ||
           isCanvaCloud(rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3])
         ) {
           vis[nb] = 1;
@@ -484,17 +534,39 @@ function classifyFrame(filename) {
   let brickColor = 'blue';
   let tags = [];
 
-  if (lower.includes('minion') || lower.includes('toy story')) {
-    category = 'Character';
-    if (lower.includes('minion')) {
-      subcategory = 'Minions';
-      brickColor = lower.includes('blue') ? 'blue' : 'yellow';
-      tags = ['minions', 'character', 'cute'];
-    } else {
-      subcategory = 'Toy Story';
-      brickColor = 'red';
-      tags = ['toy story', 'pixar', 'disney', 'character'];
-    }
+  if (
+    lower.includes('unmuh') ||
+    lower.includes('ilkom') ||
+    lower.includes('hukum') ||
+    lower.includes('ksda') ||
+    lower.includes('kriminologi') ||
+    lower.includes('manajemen') ||
+    lower.includes('matematika') ||
+    lower.includes('pgsd') ||
+    lower.includes('pjkr') ||
+    lower.includes('pendidikan jasmani') ||
+    lower.includes('english') ||
+    lower.includes('wirausaha') ||
+    lower.includes('startup')
+  ) {
+    category = 'Campus';
+    if (lower.includes('unmuh')) subcategory = 'UNMUH Babel';
+    else if (lower.includes('ilkom')) subcategory = 'Ilmu Komputer';
+    else if (lower.includes('hukum')) subcategory = 'Hukum Bisnis';
+    else if (lower.includes('manajemen') || lower.includes('wirausaha') || lower.includes('startup'))
+      subcategory = 'Bisnis & Manajemen';
+    else if (lower.includes('pjkr') || lower.includes('pendidikan jasmani') || lower.includes('pgsd'))
+      subcategory = 'Pendidikan';
+    else subcategory = 'Prodi';
+
+    brickColor = lower.includes('red') || lower.includes('hukum')
+      ? 'red'
+      : lower.includes('yellow') || lower.includes('wirausaha')
+        ? 'yellow'
+        : lower.includes('green') || lower.includes('ksda')
+          ? 'green'
+          : 'blue';
+    tags = ['campus', 'unmuh', 'prodi', 'photostrip'];
   } else if (lower.includes('graduation')) {
     category = 'Graduation';
     subcategory = lower.includes('blue') ? 'Blue Edition' : 'Celebration';
@@ -504,12 +576,26 @@ function classifyFrame(filename) {
         ? 'yellow'
         : 'blue';
     tags = ['graduation', 'celebration', 'happy graduation'];
+  } else if (lower.includes('minion') || lower.includes('toy story') || lower.includes('manga')) {
+    category = 'Character';
+    if (lower.includes('minion')) {
+      subcategory = 'Minions';
+      brickColor = lower.includes('blue') ? 'blue' : 'yellow';
+      tags = ['minions', 'character', 'cute'];
+    } else if (lower.includes('manga')) {
+      subcategory = 'Manga';
+      brickColor = 'red';
+      tags = ['manga', 'anime', 'comic', 'character'];
+    } else {
+      subcategory = 'Toy Story';
+      brickColor = 'red';
+      tags = ['toy story', 'pixar', 'disney', 'character'];
+    }
   } else if (lower.includes('polkadot')) {
     category = 'Polkadots';
     if (lower.includes('pastel')) subcategory = 'Pastel';
     else if (lower.includes('red')) subcategory = 'Red';
     else if (lower.includes('yellow')) subcategory = 'Yellow';
-    else if (lower.includes('pink') && lower.includes('blue')) subcategory = 'Pink';
     else if (lower.includes('pink')) subcategory = 'Pink';
     else subcategory = 'Blue';
 
@@ -521,9 +607,45 @@ function classifyFrame(filename) {
           ? 'blue'
           : 'orange';
     tags = ['polkadots', 'dots', 'cute', 'pattern'];
+  } else if (
+    lower.includes('y2k') ||
+    lower.includes('35mm') ||
+    lower.includes('film') ||
+    lower.includes('besties') ||
+    lower.includes('birthday') ||
+    lower.includes('coquette') ||
+    lower.includes('date night') ||
+    lower.includes('ivory') ||
+    lower.includes('photocard') ||
+    lower.includes('travel') ||
+    lower.includes('tropical') ||
+    lower.includes('vintage') ||
+    lower.includes('garden') ||
+    lower.includes('photobooth photostrip')
+  ) {
+    category = 'Aesthetic';
+    if (lower.includes('y2k')) subcategory = 'Y2K';
+    else if (lower.includes('35mm') || lower.includes('vintage')) subcategory = 'Retro & Film';
+    else if (lower.includes('travel') || lower.includes('tropical') || lower.includes('garden'))
+      subcategory = 'Travel & Nature';
+    else if (lower.includes('birthday') || lower.includes('besties') || lower.includes('date night'))
+      subcategory = 'Moments';
+    else subcategory = 'Deco & Cute';
+
+    brickColor = lower.includes('y2k')
+      ? 'blue'
+      : lower.includes('coquette') || lower.includes('birthday')
+        ? 'orange'
+        : lower.includes('garden') || lower.includes('tropical')
+          ? 'green'
+          : 'yellow';
+    tags = ['aesthetic', 'theme', 'photostrip', lower.split(/\s+/)[0]];
   } else {
     category = 'Basic';
-    subcategory = lower.includes('black') || lower.includes('white') ? 'Monochrome' : 'Color';
+    subcategory =
+      lower.includes('black') || lower.includes('white') || lower.includes('brown')
+        ? 'Monochrome & Neutral'
+        : 'Color';
     brickColor = lower.includes('red')
       ? 'red'
       : lower.includes('yellow')
@@ -536,11 +658,17 @@ function classifyFrame(filename) {
     tags = ['basic', 'minimal', 'solid', lower.split(/\s+/)[0]];
   }
 
-  // Clean title-case name
+  // Preserve known acronyms in uppercase while title-casing the rest
+  const ACRONYMS = new Set(['UNMUH', 'BABEL', 'ILKOM', 'KSDA', 'PGSD', 'PJKR', 'Y2K', '35MM', 'MANGA']);
   const name = base
     .replace(/\s*\((\d+)\)\s*/g, ' #$1')
     .split(/\s+/)
-    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ''))
+    .map((w) => {
+      if (!w) return '';
+      const up = w.toUpperCase();
+      if (ACRONYMS.has(up)) return up;
+      return w[0].toUpperCase() + w.slice(1).toLowerCase();
+    })
     .join(' ');
 
   const id = base
@@ -559,8 +687,15 @@ const files = fs
 const manifest = [];
 const skipped = [];
 
-// Order: Character -> Graduation -> Polkadots -> Basic
-const CATEGORY_ORDER = { Character: 0, Graduation: 1, Polkadots: 2, Basic: 3 };
+// Order: Campus -> Graduation -> Character -> Aesthetic -> Polkadots -> Basic
+const CATEGORY_ORDER = {
+  Campus: 0,
+  Graduation: 1,
+  Character: 2,
+  Aesthetic: 3,
+  Polkadots: 4,
+  Basic: 5,
+};
 
 for (const file of files) {
   const fullPath = path.join(SRC_DIR, file);

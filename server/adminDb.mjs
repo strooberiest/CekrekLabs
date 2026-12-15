@@ -176,6 +176,7 @@ async function getSqlJs() {
 }
 
 function runSchemaMigrations(db) {
+  let didMutate = false;
   db.run(`
     CREATE TABLE IF NOT EXISTS admin_users (
       id TEXT PRIMARY KEY,
@@ -403,6 +404,66 @@ function runSchemaMigrations(db) {
     // ignore seed error
   }
 
+  // One-time seed of all built-in frames from src/data/frames.json (bingkai v2)
+  // so /admin/frames shows and manages the full frame catalog immediately.
+  try {
+    const frameSeedStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'builtin_frames_v2_seeded'`);
+    const alreadySeededFrames = frameSeedStmt.step();
+    frameSeedStmt.free();
+    if (!alreadySeededFrames) {
+      const manifestPath = path.resolve(ROOT_DIR, 'src', 'data', 'frames.json');
+      if (fs.existsSync(manifestPath)) {
+        const parsedFrames = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        if (Array.isArray(parsedFrames) && parsedFrames.length > 0) {
+          const now = Date.now();
+          // Remove any legacy built-in frame entries (those pointing to /frames/...) before seeding v2
+          db.run(`DELETE FROM custom_frames WHERE public_url LIKE '/frames/%'`);
+          parsedFrames.forEach((frame, idx) => {
+            if (!frame || !frame.id || !frame.src || !Array.isArray(frame.slots)) return;
+            const w = Math.max(1, Number(frame.width) || 664);
+            const h = Math.max(1, Number(frame.height) || 1992);
+            const normalizedSlots = frame.slots.map((s, sIdx) => ({
+              id: `slot-${sIdx + 1}`,
+              order: sIdx + 1,
+              x: Number(Math.max(0, Math.min(1, Number(s.x) / w)).toFixed(4)),
+              y: Number(Math.max(0, Math.min(1, Number(s.y) / h)).toFixed(4)),
+              width: Number(Math.max(0.05, Math.min(1, Number(s.width) / w)).toFixed(4)),
+              height: Number(Math.max(0.05, Math.min(1, Number(s.height) / h)).toFixed(4)),
+              rotation: 0,
+              cropMode: 'cover',
+              maskShape: 'rect',
+              layer: 'under',
+            }));
+            db.run(
+              `INSERT OR REPLACE INTO custom_frames
+               (id, name, category, file_path, public_url, width, height, print_size_preset, dpi, slots_json, sort_order, is_active, is_featured, version, created_at, updated_at)
+               VALUES (?, ?, ?, '', ?, ?, ?, '2x6', 300, ?, ?, 1, 0, 1, ?, ?)`,
+              [
+                String(frame.id),
+                String(frame.name || frame.id),
+                String(frame.category || 'Basic'),
+                String(frame.src),
+                w,
+                h,
+                JSON.stringify(normalizedSlots),
+                idx,
+                now,
+                now,
+              ],
+            );
+          });
+          db.run(
+            `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('builtin_frames_v2_seeded', 'true', ?, 'system')`,
+            [now],
+          );
+          didMutate = true;
+        }
+      }
+    }
+  } catch {
+    // ignore built-in frame seed error
+  }
+
   // One-time migration: expand CHECK constraints on cash_transactions & cash_codes to allow FILTER_UPGRADE
   try {
     const chkStmt = db.prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='cash_codes'`);
@@ -469,6 +530,7 @@ function runSchemaMigrations(db) {
   } catch {
     // ignore migration error
   }
+  return didMutate;
 }
 
 function getFileMtimeMs(filePath) {
@@ -512,8 +574,8 @@ export async function getAdminDb() {
   if (fs.existsSync(filePath)) {
     const fileBuf = fs.readFileSync(filePath);
     db = new SQL.Database(fileBuf);
-    runSchemaMigrations(db);
-    loadedMtimeMs = getFileMtimeMs(filePath);
+    const didMutate = runSchemaMigrations(db);
+    loadedMtimeMs = didMutate ? persistDb(db, filePath) : getFileMtimeMs(filePath);
   } else {
     db = new SQL.Database();
     runSchemaMigrations(db);

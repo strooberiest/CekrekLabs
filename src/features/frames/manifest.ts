@@ -109,29 +109,31 @@ export function validateFrameManifest(items: unknown): ManifestValidationResult 
 
 const validated = validateFrameManifest(rawFrames);
 
-const BUILTIN_FRAME_IDS = new Set(validated.valid.map((f) => f.id));
+const BUILTIN_BY_ID = new Map(validated.valid.map((f) => [f.id, f]));
 
 export const FRAME_MANIFEST: FrameManifestItem[] = [...validated.valid];
 export const FRAME_MANIFEST_ERRORS: string[] = validated.errors;
 
 /**
- * Merges active admin-published custom frames from `/api/catalog/sync` into
- * `FRAME_MANIFEST` in-place so `/frames`, `/booth`, `/review`, and `compositor.ts`
- * immediately render and export admin-uploaded frames with their Visual Slot Editor positions.
+ * Merges active admin-published frames from `/api/catalog/sync` into
+ * `FRAME_MANIFEST` in-place without duplicates so `/frames`, `/booth`, `/review`,
+ * and `compositor.ts` immediately reflect admin uploads, slot edits, renames,
+ * and active/inactive toggles.
  */
 export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): number {
-  if (!Array.isArray(customFrames)) return FRAME_MANIFEST.length;
-  for (let i = FRAME_MANIFEST.length - 1; i >= 0; i -= 1) {
-    if (!BUILTIN_FRAME_IDS.has(FRAME_MANIFEST[i].id)) {
-      FRAME_MANIFEST.splice(i, 1);
-    }
-  }
-  for (const cf of customFrames) {
+  if (!Array.isArray(customFrames) || customFrames.length === 0) return FRAME_MANIFEST.length;
+
+  const isAuthoritativeCatalog = customFrames.some(
+    (cf) => typeof cf?.publicUrl === 'string' && cf.publicUrl.startsWith('/frames/'),
+  );
+
+  const toManifestItem = (cf: SyncedCustomFrame): FrameManifestItem | null => {
     if (!cf || !cf.id || !cf.publicUrl || !Array.isArray(cf.slots) || cf.slots.length === 0) {
-      continue;
+      return null;
     }
-    const w = Math.max(200, Number(cf.width) || 1200);
-    const h = Math.max(200, Number(cf.height) || 1800);
+    const builtin = BUILTIN_BY_ID.get(cf.id);
+    const w = Math.max(200, Number(cf.width) || builtin?.width || 1200);
+    const h = Math.max(200, Number(cf.height) || builtin?.height || 1800);
     const sortedSlots = [...cf.slots].sort((a, b) => (a.order || 0) - (b.order || 0));
     const pixelSlots: FrameSlot[] = sortedSlots.map((s) => ({
       x: Math.round(Math.max(0, Math.min(1, Number(s.x) || 0)) * w),
@@ -139,21 +141,52 @@ export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): n
       width: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.width) || 0.8)) * w)),
       height: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.height) || 0.25)) * h)),
     }));
-    const item: FrameManifestItem = {
+    return {
+      ...(builtin ?? {}),
       id: cf.id,
       name: cf.name,
-      category: cf.category || 'Custom',
-      subcategory: cf.isFeatured ? 'Unggulan' : 'Admin',
+      category: cf.category || builtin?.category || 'Custom',
+      subcategory: cf.isFeatured ? 'Unggulan' : builtin?.subcategory || 'Admin',
       src: cf.publicUrl,
       thumbnail: cf.publicUrl,
       width: w,
       height: h,
       slotCount: pixelSlots.length,
       slots: pixelSlots,
-      slotRenderMode: 'underlay',
+      slotRenderMode: builtin?.slotRenderMode || 'underlay',
     };
-    FRAME_MANIFEST.unshift(item);
+  };
+
+  if (isAuthoritativeCatalog) {
+    const nextItems: FrameManifestItem[] = [];
+    const seen = new Set<string>();
+    for (const cf of customFrames) {
+      const item = toManifestItem(cf);
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id);
+        nextItems.push(item);
+      }
+    }
+    if (nextItems.length > 0) {
+      FRAME_MANIFEST.splice(0, FRAME_MANIFEST.length, ...nextItems);
+    }
+    return FRAME_MANIFEST.length;
   }
+
+  // Legacy mode (only uploaded custom frames in DB): keep built-ins + prepend uploaded frames
+  const nextBuiltins = validated.valid.map((f) => ({ ...f }));
+  const customItems: FrameManifestItem[] = [];
+  for (const cf of customFrames) {
+    const item = toManifestItem(cf);
+    if (!item) continue;
+    const existingIdx = nextBuiltins.findIndex((b) => b.id === item.id);
+    if (existingIdx >= 0) {
+      nextBuiltins[existingIdx] = item;
+    } else {
+      customItems.push(item);
+    }
+  }
+  FRAME_MANIFEST.splice(0, FRAME_MANIFEST.length, ...customItems, ...nextBuiltins);
   return FRAME_MANIFEST.length;
 }
 
