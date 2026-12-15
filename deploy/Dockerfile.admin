@@ -22,6 +22,11 @@ COPY server/cashCodeService.mjs ./server/cashCodeService.mjs
 COPY server/galleryStore.mjs ./server/galleryStore.mjs
 COPY server/adminApi.mjs ./server/adminApi.mjs
 COPY server/adminPublicServer.mjs ./server/adminPublicServer.mjs
+COPY server/builtinCatalog.mjs ./server/builtinCatalog.mjs
+# Metadata only: static catalog URLs are public and assets stay in the web image.
+COPY src/data/frames.json ./catalog/frames.json
+COPY public/stickers/manifest.json ./catalog/stickers-manifest.json
+COPY public/idols/manifest.json ./catalog/idols-manifest.json
 COPY scripts/create-super-admin.mjs ./scripts/create-super-admin.mjs
 COPY src/data/frames.json ./src/data/frames.json
 

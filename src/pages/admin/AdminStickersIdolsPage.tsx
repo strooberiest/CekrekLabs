@@ -103,7 +103,8 @@ export const AdminStickersPage: React.FC = () => {
             <div className="text-[11px] text-slate-500">
               {s.category} · Skala {Math.round(s.defaultScale * 100)}%
             </div>
-            {isSuperAdmin && (
+            {s.origin === 'builtin' && <div className="mt-1 text-[10px] font-bold text-slate-500">Katalog bawaan · hanya-baca</div>}
+            {isSuperAdmin && s.origin !== 'builtin' && (
               <div className="mt-2 flex gap-1.5">
                 <button
                   type="button"
@@ -246,7 +247,8 @@ export const AdminIdolsPage: React.FC = () => {
             <div className="text-[11px] text-slate-500">
               {idl.groupName} · Skala {Math.round(idl.defaultScale * 100)}%
             </div>
-            {isSuperAdmin && (
+            {idl.origin === 'builtin' && <div className="mt-1 text-[10px] font-bold text-slate-500">Katalog bawaan · hanya-baca</div>}
+            {isSuperAdmin && idl.origin !== 'builtin' && (
               <div className="mt-2 flex gap-1.5">
                 <button
                   type="button"

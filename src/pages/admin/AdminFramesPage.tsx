@@ -280,7 +280,10 @@ export const AdminFramesPage: React.FC = () => {
                 <div className="mt-0.5 text-[11px] text-slate-500">
                   {f.category} · {f.slots.length} slot · {f.printSizePreset} ({f.dpi} DPI)
                 </div>
-                {isSuperAdmin && (
+                <span className="mt-1 inline-block text-[10px] font-bold text-slate-500">
+                  {f.origin === 'builtin' ? 'Katalog bawaan · hanya-baca' : 'Asset terkelola'}
+                </span>
+                {isSuperAdmin && f.origin !== 'builtin' && (
                   <div className="mt-3 flex gap-1.5 pt-2 border-t border-slate-100">
                     <button
                       type="button"

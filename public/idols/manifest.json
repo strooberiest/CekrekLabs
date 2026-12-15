@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-15T11:14:40.975042+00:00",
+  "generatedAt": "2026-12-15T14:36:40.641658+00:00",
   "groups": [
     {
       "id": "aespa",
       "name": "aespa",
       "category": "K-Pop",
-      "thumbnail": "/idols/thumbnails/aespa-winter.png",
+      "thumbnail": "/idols/thumbnails/aespa-winter.webp",
       "memberCount": 1,
       "members": [
         {
@@ -14,7 +14,7 @@
           "groupId": "aespa",
           "groupName": "aespa",
           "name": "Winter",
-          "thumbnail": "/idols/thumbnails/aespa-winter.png",
+          "thumbnail": "/idols/thumbnails/aespa-winter.webp",
           "defaultPosition": {
             "x": 0.74,
             "y": 0.56,
@@ -88,7 +88,7 @@
       "id": "kim-ji-won",
       "name": "Kim Ji Won",
       "category": "Solo",
-      "thumbnail": "/idols/thumbnails/kim-ji-won-kim-ji-won.png",
+      "thumbnail": "/idols/thumbnails/kim-ji-won-kim-ji-won.webp",
       "memberCount": 1,
       "members": [
         {
@@ -96,7 +96,7 @@
           "groupId": "kim-ji-won",
           "groupName": "Kim Ji Won",
           "name": "Kim Ji Won",
-          "thumbnail": "/idols/thumbnails/kim-ji-won-kim-ji-won.png",
+          "thumbnail": "/idols/thumbnails/kim-ji-won-kim-ji-won.webp",
           "defaultPosition": {
             "x": 0.74,
             "y": 0.56,

@@ -34,6 +34,7 @@ import {
   updateAppSettings,
   writeAdminAuditLog,
 } from './adminDb.mjs';
+import { getBuiltinFrames, getBuiltinIdols, getBuiltinStickers } from './builtinCatalog.mjs';
 import {
   cancelCashCode,
   createCashPaymentCode,
@@ -1189,9 +1190,12 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/frames' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_frames ORDER BY sort_order ASC, created_at DESC');
-      sendJson(res, 200, {
-        frames: rows.map((r) => ({
+      const frames = [
+        ...getBuiltinFrames(),
+        ...rows.map((r) => ({
           id: r.id,
+          sourceKey: `custom:${r.id}`,
+          origin: 'custom',
           name: r.name,
           category: r.category,
           publicUrl: r.public_url,
@@ -1207,7 +1211,8 @@ export async function handleAdminApiRequest(req, res, options = {}) {
           createdAt: Number(r.created_at),
           updatedAt: Number(r.updated_at),
         })),
-      });
+      ];
+      sendJson(res, 200, { frames });
       return true;
     }
 
@@ -1478,9 +1483,12 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/stickers' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_stickers ORDER BY sort_order ASC, created_at DESC');
-      sendJson(res, 200, {
-        stickers: rows.map((r) => ({
+      const stickers = [
+        ...getBuiltinStickers(),
+        ...rows.map((r) => ({
           id: r.id,
+          sourceKey: `custom:${r.id}`,
+          origin: 'custom',
           name: r.name,
           category: r.category,
           publicUrl: r.public_url,
@@ -1489,7 +1497,8 @@ export async function handleAdminApiRequest(req, res, options = {}) {
           isActive: Boolean(r.is_active),
           createdAt: Number(r.created_at),
         })),
-      });
+      ];
+      sendJson(res, 200, { stickers });
       return true;
     }
 
@@ -1587,9 +1596,12 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/idols' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_idols ORDER BY sort_order ASC, created_at DESC');
-      sendJson(res, 200, {
-        idols: rows.map((r) => ({
+      const idols = [
+        ...getBuiltinIdols(),
+        ...rows.map((r) => ({
           id: r.id,
+          sourceKey: `custom:${r.id}`,
+          origin: 'custom',
           name: r.name,
           groupName: r.group_name,
           publicUrl: r.public_url,
@@ -1600,7 +1612,8 @@ export async function handleAdminApiRequest(req, res, options = {}) {
           isActive: Boolean(r.is_active),
           createdAt: Number(r.created_at),
         })),
-      });
+      ];
+      sendJson(res, 200, { idols });
       return true;
     }
 
