@@ -1,13 +1,16 @@
 /**
  * Public-facing CekrekLabs payment API.
  *
- * This process deliberately exposes only the QRIS payment contract and the
- * verified Fintar webhook. Booth/camera, printer, email, FFmpeg, operator
- * recovery, and customer media routes are not imported or registered here.
+ * This process exposes the QRIS payment contract, the verified Fintar webhook,
+ * and the paid booth-session contract. Keeping payment verification and booth
+ * session binding in one process avoids two file-backed runtimes racing over
+ * the same order. The edge proxy must still explicitly allowlist /api/booth/*;
+ * admin and public-gallery routes remain isolated in their own services.
  */
 import http from 'node:http';
 import { loadServerEnv } from './envLoader.mjs';
 import { handleFintarWebhookRequest, handlePaymentApiRequest } from './paymentService.mjs';
+import { handleBoothApiRequest } from './boothService.mjs';
 
 loadServerEnv(false);
 
@@ -50,7 +53,7 @@ function isPublicPaymentRoute(method, pathname) {
       (/^\/api\/payments\/overtime\/orders\/ord_ot_/.test(pathname) && method === 'GET');
   }
   if (SESSION_PATH.test(pathname)) {
-    return (pathname.endsWith('/verify') && method === 'GET') ||
+    return (pathname.endsWith('/verify') && (method === 'GET' || method === 'POST')) ||
       (/(?:stop-timer|consume)$/.test(pathname) && method === 'POST');
   }
   return false;
@@ -72,6 +75,11 @@ export function createPaymentPublicServer() {
 
     if (url.pathname === WEBHOOK_PATH && req.method === 'POST') {
       void handleFintarWebhookRequest(req, res);
+      return;
+    }
+
+    if (url.pathname.startsWith('/api/booth/')) {
+      void handleBoothApiRequest(req, res);
       return;
     }
 

@@ -148,6 +148,18 @@ export const SessionCompletePage: React.FC = () => {
     };
   }, [sessionId, sessionToken, setLiveVideoJob, setPrintJob]);
 
+  // A failed initial booth submission cannot be recovered by polling because
+  // no per-session token was minted. Never leave the customer on an infinite
+  // "preparing gallery" spinner; send them back to Review to submit again.
+  useEffect(() => {
+    if (gallery || sessionToken || isOvertimeUnpaid) return;
+    if (printJob.status === 'error') {
+      setGalleryError(
+        'Galeri belum berhasil dibuat. Kembali ke hasil foto lalu tekan cetak lagi.',
+      );
+    }
+  }, [gallery, isOvertimeUnpaid, printJob.status, sessionToken]);
+
   // Generate QR code ONLY for verified public HTTPS URL (never fake localhost as public!)
   const qrTargetUrl = gallery?.publicUrl ?? null;
   const isMediaEncoding =
@@ -189,7 +201,11 @@ export const SessionCompletePage: React.FC = () => {
   );
 
   const handleRetryGallery = async () => {
-    if (!sessionId || !sessionToken || retrying) return;
+    if (!sessionId || retrying) return;
+    if (!sessionToken) {
+      navigate('/review');
+      return;
+    }
     setRetrying(true);
     setGalleryError(null);
     try {
@@ -284,6 +300,11 @@ export const SessionCompletePage: React.FC = () => {
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Galeri Siap · {gallery?.assetCount ?? 0} File Tersedia</span>
               </span>
+            ) : galleryError ? (
+              <span className="inline-flex items-center gap-1.5 bg-[#B42318] px-3 py-1 text-white">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Galeri Belum Berhasil Dibuat</span>
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 bg-[#FFCC13] px-3 py-1 text-[#17222C]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -331,7 +352,13 @@ export const SessionCompletePage: React.FC = () => {
               <AlertTriangle className="h-10 w-10 text-[#FFCC13]" />
               <p className="max-w-sm text-xs font-bold text-[#FFE8E7]">{galleryError}</p>
               <BrickButton
-                label={retrying ? 'MENGULANG...' : 'COBA SIAPKAN GALERI LAGI'}
+                label={
+                  !sessionToken
+                    ? 'KEMBALI KE HASIL FOTO'
+                    : retrying
+                      ? 'MENGULANG...'
+                      : 'COBA SIAPKAN GALERI LAGI'
+                }
                 color="yellow"
                 studCount={4}
                 studRows={1}

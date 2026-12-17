@@ -128,6 +128,31 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
     expect(screen.getByTestId('enlarged-qr-modal')).toBeInTheDocument();
   });
 
+  it('never spins forever when initial booth submission failed before a session token was minted', async () => {
+    useSessionStore.getState().setPrintJob({
+      status: 'error',
+      completionConfirmed: false,
+      error: 'Booth API unavailable',
+      message: 'Cetak gagal.',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/complete']}>
+        <Routes>
+          <Route path="/complete" element={<SessionCompletePage />} />
+          <Route path="/review" element={<div data-testid="review-screen">Review</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Galeri Belum Berhasil Dibuat')).toBeInTheDocument();
+    expect(
+      screen.getByText('Galeri belum berhasil dibuat. Kembali ke hasil foto lalu tekan cetak lagi.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /kembali ke hasil foto/i }));
+    expect(await screen.findByTestId('review-screen')).toBeInTheDocument();
+  });
+
   it('renders minimalist Private QR Gallery (/gallery/:token) with ordered thumbnails, viewer navigation, Download Semua ZIP, and expired state', async () => {
     const token = 'SecureToken1234567890ABCDEFGHIJKL';
     const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
