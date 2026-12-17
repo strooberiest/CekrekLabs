@@ -36,6 +36,7 @@ export function isAllowedAdminPublicRoute(method, pathname) {
   const m = String(method || '').toUpperCase();
 
   if (pathname === '/api/catalog/sync') return m === 'GET';
+  if (pathname === '/api/payments/cash/redeem') return m === 'POST';
   if (UPLOAD_ASSET_PATH.test(pathname)) return m === 'GET';
 
   if (pathname === '/api/admin/auth/bootstrap-status') return m === 'GET';
@@ -100,7 +101,10 @@ export function createAdminPublicServer() {
     }
 
     if (isAllowedAdminPublicRoute(method, url.pathname)) {
-      void handleAdminApiRequest(req, res, { isolatedPublicMode: true });
+      void handleAdminApiRequest(req, res, {
+        isolatedPublicMode: true,
+        allowCashRedemption: url.pathname === '/api/payments/cash/redeem',
+      });
       return;
     }
 

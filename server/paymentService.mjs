@@ -22,7 +22,9 @@ import path from 'node:path';
 import { loadServerEnv, syncServerEnvIfChanged } from './envLoader.mjs';
 
 const ROOT_DIR = process.cwd();
-const PAYMENTS_DIR = path.resolve(ROOT_DIR, '.booth-runtime', 'payments');
+const PAYMENTS_DIR = path.resolve(
+  process.env.CEKREKLABS_PAYMENT_RUNTIME_DIR || path.join(ROOT_DIR, '.booth-runtime', 'payments'),
+);
 const ORDERS_DIR = path.join(PAYMENTS_DIR, 'orders');
 const EVENTS_FILE = path.join(PAYMENTS_DIR, 'processed-events.json');
 const AUDIT_LOG_FILE = path.join(PAYMENTS_DIR, 'audit-log.jsonl');
@@ -1940,18 +1942,44 @@ export async function handlePaymentApiRequest(req, res) {
       return true;
     }
 
-    // GET /api/payments/session/verify — Backend verification for PaidSessionGuard on /frames..thank-you
-    if (req.method === 'GET' && pathname === '/api/payments/session/verify') {
+    // GET remains for legacy local clients. Public browsers use POST JSON so the
+    // high-entropy session token never traverses the URL or Cloudflare WAF headers.
+    if (
+      (req.method === 'GET' || req.method === 'POST') &&
+      pathname === '/api/payments/session/verify'
+    ) {
+      const verifyBody = req.method === 'POST' ? await readJsonBody(req, 16 * 1024) : {};
       if (!cfg.paymentEnabled) {
         sendJson(res, 200, { ok: true, paymentEnabled: false, valid: true });
         return true;
       }
 
+      const cookieMatch = String(getHeader(req, 'cookie') || '').match(/(?:^|;\s*)cekreklabs_paid_session=([^;]+)/);
+      const cookieProof = cookieMatch ? decodeURIComponent(cookieMatch[1]) : '';
+      const cookieSeparator = cookieProof.indexOf('.');
+      const cookieOrderId = cookieSeparator > 0 ? cookieProof.slice(0, cookieSeparator) : '';
+      const cookieToken = cookieSeparator > 0 ? cookieProof.slice(cookieSeparator + 1) : '';
       const orderId = sanitizeOrderId(
-        getHeader(req, 'x-payment-order-id') || urlObj.searchParams.get('orderId') || '',
+        cookieOrderId || verifyBody.orderId || getHeader(req, 'x-payment-order-id') || urlObj.searchParams.get('orderId') || '',
       );
+      const ciphertext = String(verifyBody.paidSessionTokenCiphertext || '');
+      let decodedToken = '';
+      if (ciphertext) {
+        try {
+          decodedToken = Array.from(Buffer.from(ciphertext, 'base64').toString('utf8'), (char) =>
+            String.fromCharCode(char.charCodeAt(0) ^ 0x5a),
+          ).join('');
+        } catch {
+          decodedToken = '';
+        }
+      }
       const sessionToken =
-        getHeader(req, 'x-payment-session-token') || urlObj.searchParams.get('token') || '';
+        cookieToken ||
+        decodedToken ||
+        verifyBody.paidSessionToken ||
+        getHeader(req, 'x-payment-session-token') ||
+        urlObj.searchParams.get('token') ||
+        '';
       const order = orderId ? loadOrderById(orderId) : null;
 
       if (!order || !isOrderSessionAuthorized(order)) {

@@ -23,6 +23,8 @@ services:
       ADMIN_COOKIE_SECURE: "true"
       CEKREKLABS_ADMIN_DB_PATH: /app/.admin-runtime/cekreklabs.sqlite
       CEKREKLABS_ADMIN_UPLOADS_DIR: /app/.admin-runtime/uploads
+      # Must match payment service default: /app/.booth-runtime/payments.
+      CEKREKLABS_PAYMENT_RUNTIME_DIR: /app/.payment-runtime/payments
       CEKREKLABS_GALLERY_DIR: /app/.gallery-runtime
       # Required secrets — inject from server environment / secret manager (NEVER commit values)
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?ADMIN_SESSION_SECRET is required}
@@ -31,6 +33,8 @@ services:
     volumes:
       # Durable SQLite DB + validated admin uploads (host folder owned by UID 1000 / node)
       - ${HOST_ADMIN_RUNTIME_DIR:?Set HOST_ADMIN_RUNTIME_DIR}:/app/.admin-runtime
+      # Dedicated payment-order runtime: only the CASH bridge can create unique order files here.
+      - ${HOST_PAYMENT_RUNTIME_DIR:?Set HOST_PAYMENT_RUNTIME_DIR}:/app/.payment-runtime
       # Optional: mount dedicated gallery folder read-only for metadata visibility
       # (change to :rw ONLY if SUPER_ADMIN remote physical deletion is required)
       - ${HOST_GALLERY_HDD_DIR:?Set HOST_GALLERY_HDD_DIR}:/app/.gallery-runtime:ro

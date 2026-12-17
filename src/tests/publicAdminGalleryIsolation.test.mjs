@@ -17,6 +17,7 @@ import {
 import { createAdminPublicServer } from '../../server/adminPublicServer.mjs';
 import { createPublicGalleryServer } from '../../server/galleryPublicServer.mjs';
 import { hashGalleryToken } from '../../server/galleryStore.mjs';
+import { createCashPaymentCode } from '../../server/cashCodeService.mjs';
 
 function dispatchHttp(server, { method = 'GET', url = '/', headers = {}, body = null, ip = '127.0.0.1' }) {
   return new Promise((resolve, reject) => {
@@ -86,6 +87,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
   let tmpDir;
   let adminDir;
   let galleryDir;
+  let paymentDir;
   let savedEnv;
   let adminServer;
   let galleryServer;
@@ -97,7 +99,9 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cekreklabs-public-iso-'));
     adminDir = path.join(tmpDir, 'admin-runtime');
     galleryDir = path.join(tmpDir, 'gallery-hdd');
+    paymentDir = path.join(tmpDir, 'payment-runtime');
     fs.mkdirSync(adminDir, { recursive: true });
+    fs.mkdirSync(paymentDir, { recursive: true });
     fs.mkdirSync(path.join(galleryDir, 'galleries'), { recursive: true });
     fs.mkdirSync(path.join(galleryDir, 'sessions'), { recursive: true });
 
@@ -105,6 +109,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
       CEKREKLABS_ADMIN_DB_PATH: process.env.CEKREKLABS_ADMIN_DB_PATH,
       CEKREKLABS_ADMIN_UPLOADS_DIR: process.env.CEKREKLABS_ADMIN_UPLOADS_DIR,
       CEKREKLABS_GALLERY_DIR: process.env.CEKREKLABS_GALLERY_DIR,
+      CEKREKLABS_PAYMENT_RUNTIME_DIR: process.env.CEKREKLABS_PAYMENT_RUNTIME_DIR,
       ADMIN_SESSION_SECRET: process.env.ADMIN_SESSION_SECRET,
       ADMIN_ENCRYPTION_KEY: process.env.ADMIN_ENCRYPTION_KEY,
       ADMIN_COOKIE_SECURE: process.env.ADMIN_COOKIE_SECURE,
@@ -113,6 +118,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     process.env.CEKREKLABS_ADMIN_DB_PATH = path.join(adminDir, 'cekreklabs.sqlite');
     process.env.CEKREKLABS_ADMIN_UPLOADS_DIR = path.join(adminDir, 'uploads');
     process.env.CEKREKLABS_GALLERY_DIR = galleryDir;
+    process.env.CEKREKLABS_PAYMENT_RUNTIME_DIR = paymentDir;
     process.env.ADMIN_SESSION_SECRET = TEST_SESSION_SECRET;
     process.env.ADMIN_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
     delete process.env.ADMIN_COOKIE_SECURE;
@@ -153,6 +159,33 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
 
     delete process.env.ADMIN_ENCRYPTION_KEY;
     expect(() => createAdminPublicServer()).toThrow(/Fail-closed/i);
+  });
+
+  it('redeems a public FREE CASH code into a Payment-runtime session without exposing any other booth route', async () => {
+    const issued = await createCashPaymentCode({
+      packageId: 'FREE',
+      actor: { id: 'admin-test', username: 'admin-test', displayName: 'Admin Test', role: 'SUPER_ADMIN' },
+      reason: 'Regression public cash redeem',
+      ipAddress: '127.0.0.1',
+    });
+
+    const response = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/payments/cash/redeem',
+      body: { code: issued.code, packageId: 'BASIC' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.json()).toMatchObject({ ok: true, type: 'SESSION' });
+    expect(fs.readdirSync(path.join(paymentDir, 'orders'))).toHaveLength(1);
+
+    const blocked = await dispatchHttp(adminServer, { method: 'GET', url: '/api/booth/health' });
+    expect(blocked.status).toBe(404);
+    const galleryCash = await dispatchHttp(galleryServer, {
+      method: 'POST',
+      url: '/api/payments/cash/redeem',
+      body: { code: issued.code, packageId: 'BASIC' },
+    });
+    expect(galleryCash.status).toBe(404);
   });
 
   it('serves admin bootstrap-status, login, HttpOnly+Secure cookie, me, 401 guard, RBAC, and honest 501 for live booth sessions', async () => {
@@ -328,6 +361,58 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(res.text).not.toContain('BOOTH_OPERATOR_PIN');
   });
 
+  it('seeds built-ins once as managed records, permits Super Admin PUTs, and syncs only active managed rows', async () => {
+    await createAdminUser({
+      username: 'managed_owner',
+      password: 'OwnerStrongPassword!99',
+      displayName: 'Managed Owner',
+      role: 'SUPER_ADMIN',
+    });
+    const login = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/auth/login',
+      body: { username: 'managed_owner', password: 'OwnerStrongPassword!99' },
+    });
+    const cookie = String(login.headers['set-cookie'] || '').split(';')[0];
+
+    const [framesRes, stickersRes, idolsRes] = await Promise.all([
+      dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/frames', headers: { cookie } }),
+      dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/stickers', headers: { cookie } }),
+      dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/idols', headers: { cookie } }),
+    ]);
+    const frames = framesRes.json().frames;
+    const stickers = stickersRes.json().stickers;
+    const idols = idolsRes.json().idols;
+    expect(frames.length).toBeGreaterThan(0);
+    expect(stickers.length).toBeGreaterThan(0);
+    expect(idols.length).toBeGreaterThan(0);
+    for (const items of [frames, stickers, idols]) {
+      expect(items.every((item) => item.origin === 'managed')).toBe(true);
+      expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+    }
+
+    const managedFrame = frames[0];
+    const managedSticker = stickers[0];
+    const managedIdol = idols[0];
+    for (const [route, body] of [
+      [`/api/admin/frames/${managedFrame.id}`, { name: 'Frame Terkelola', isActive: false }],
+      [`/api/admin/stickers/${managedSticker.id}`, { name: 'Stiker Terkelola', isActive: false }],
+      [`/api/admin/idols/${managedIdol.id}`, { name: 'Idol Terkelola', isActive: false }],
+    ]) {
+      const update = await dispatchHttp(adminServer, { method: 'PUT', url: route, headers: { cookie }, body });
+      expect(update.status).toBe(200);
+    }
+
+    const afterUpdate = await dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/frames', headers: { cookie } });
+    expect(afterUpdate.json().frames.find((item) => item.id === managedFrame.id)).toMatchObject({
+      origin: 'managed', name: 'Frame Terkelola', isActive: false,
+    });
+    const sync = await dispatchHttp(adminServer, { method: 'GET', url: '/api/catalog/sync' });
+    expect(sync.json().customFrames.some((item) => item.id === managedFrame.id)).toBe(false);
+    expect(sync.json().customStickers.some((item) => item.id === managedSticker.id)).toBe(false);
+    expect(sync.json().customIdols.some((item) => item.id === managedIdol.id)).toBe(false);
+  });
+
   it('serves valid private gallery token from explicit CEKREKLABS_GALLERY_DIR and blocks invalid tokens and non-gallery routes', async () => {
     const validToken = crypto.randomBytes(24).toString('base64url');
     const tokenHash = hashGalleryToken(validToken);
@@ -443,7 +528,6 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
       ['POST', '/api/admin/printer/test'],
       ['GET', '/api/payments/config'],
       ['POST', '/api/payments/orders'],
-      ['POST', '/api/payments/cash/redeem'],
       ['POST', '/api/webhooks/fintar'],
     ];
 

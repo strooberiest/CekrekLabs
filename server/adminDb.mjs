@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
+import { getBuiltinFrames, getBuiltinIdols, getBuiltinStickers } from './builtinCatalog.mjs';
 import { loadServerEnv } from './envLoader.mjs';
 
 loadServerEnv(false);
@@ -173,6 +174,76 @@ async function getSqlJs() {
     sqlJsModulePromise = initSqlJs({});
   }
   return sqlJsModulePromise;
+}
+
+/**
+ * Make shipped catalog assets first-class managed records. Stable `builtin-*`
+ * IDs let the existing PUT endpoints update them without a parallel path.
+ * Conflict handling deliberately preserves Super Admin changes on later boots.
+ */
+function seedManagedBuiltinCatalog(db) {
+  const now = Date.now();
+  let didMutate = false;
+
+  const findId = (table, id) => {
+    const stmt = db.prepare(`SELECT id FROM ${table} WHERE id = ?`);
+    try {
+      stmt.bind([id]);
+      return stmt.step() ? stmt.getAsObject() : null;
+    } finally {
+      stmt.free();
+    }
+  };
+
+  const migrateLegacyFrameId = (frame) => {
+    const legacyId = frame.id.replace(/^builtin-frame-/, '');
+    const legacy = findId('custom_frames', legacyId);
+    if (!legacy) return;
+    const managed = findId('custom_frames', frame.id);
+    if (managed) {
+      // Remove only obsolete duplicate metadata; never remove any asset file.
+      db.run('DELETE FROM custom_frames WHERE id = ?', [legacyId]);
+    } else {
+      db.run('UPDATE custom_frames SET id = ? WHERE id = ?', [frame.id, legacyId]);
+    }
+    didMutate = true;
+  };
+
+  for (const frame of getBuiltinFrames()) {
+    migrateLegacyFrameId(frame);
+    db.run(
+      `INSERT INTO custom_frames
+       (id, name, category, file_path, public_url, width, height, print_size_preset, dpi, slots_json, sort_order, is_active, is_featured, version, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING`,
+      [frame.id, frame.name, frame.category, frame.publicUrl, frame.width, frame.height, frame.printSizePreset, frame.dpi, JSON.stringify(frame.slots), frame.sortOrder, frame.isActive ? 1 : 0, frame.isFeatured ? 1 : 0, frame.version, now, now],
+    );
+    didMutate = true;
+  }
+
+  for (const sticker of getBuiltinStickers()) {
+    db.run(
+      `INSERT INTO custom_stickers
+       (id, name, category, file_path, public_url, default_scale, sort_order, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING`,
+      [sticker.id, sticker.name, sticker.category, sticker.publicUrl, sticker.defaultScale, sticker.sortOrder, sticker.isActive ? 1 : 0, now, now],
+    );
+    didMutate = true;
+  }
+
+  for (const idol of getBuiltinIdols()) {
+    db.run(
+      `INSERT INTO custom_idols
+       (id, name, group_name, file_path, public_url, default_scale, default_x, default_y, sort_order, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO NOTHING`,
+      [idol.id, idol.name, idol.groupName, idol.publicUrl, idol.defaultScale, idol.defaultX, idol.defaultY, idol.sortOrder, idol.isActive ? 1 : 0, now, now],
+    );
+    didMutate = true;
+  }
+
+  return didMutate;
 }
 
 function runSchemaMigrations(db) {
@@ -493,6 +564,15 @@ function runSchemaMigrations(db) {
     }
   } catch {
     // ignore featured frame seed error
+  }
+
+  // Repeatable managed-catalog migration: later releases can add assets while
+  // existing Super Admin edits remain intact.
+  try {
+    didMutate = seedManagedBuiltinCatalog(db) || didMutate;
+  } catch {
+    // Minimal build/test environments without catalog metadata recover on a
+    // later successful startup; do not prevent access to existing admin data.
   }
 
   // One-time migration: expand CHECK constraints on cash_transactions & cash_codes to allow FILTER_UPGRADE

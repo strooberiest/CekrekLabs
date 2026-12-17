@@ -132,7 +132,7 @@ export interface AdminFrameSlot {
 
 export interface AdminCustomFrame {
   id: string;
-  origin?: 'builtin' | 'managed';
+  origin?: 'custom' | 'managed';
   sourceKey?: string;
   name: string;
   category: string;
@@ -166,7 +166,7 @@ export interface AdminFilterOverride {
 
 export interface AdminSticker {
   id: string;
-  origin?: 'builtin' | 'managed';
+  origin?: 'custom' | 'managed';
   sourceKey?: string;
   name: string;
   category: string;
@@ -179,7 +179,7 @@ export interface AdminSticker {
 
 export interface AdminIdol {
   id: string;
-  origin?: 'builtin' | 'managed';
+  origin?: 'custom' | 'managed';
   sourceKey?: string;
   name: string;
   groupName: string;

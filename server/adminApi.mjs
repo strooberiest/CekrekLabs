@@ -34,7 +34,6 @@ import {
   updateAppSettings,
   writeAdminAuditLog,
 } from './adminDb.mjs';
-import { getBuiltinFrames, getBuiltinIdols, getBuiltinStickers } from './builtinCatalog.mjs';
 import {
   cancelCashCode,
   createCashPaymentCode,
@@ -578,6 +577,7 @@ export async function hydrateSettingsEnvFromDb() {
 
 export async function handleAdminApiRequest(req, res, options = {}) {
   const isolatedPublicMode = Boolean(options?.isolatedPublicMode);
+  const allowCashRedemption = Boolean(options?.allowCashRedemption);
   const parsedUrl = parseUrl(req);
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
@@ -588,7 +588,7 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     // In isolated public admin mode, payment/session state belongs to paymentPublicServer;
     // do not mint split-brain local sessions here.
     if (pathname === '/api/payments/cash/redeem' && method === 'POST') {
-      if (isolatedPublicMode) {
+      if (isolatedPublicMode && !allowCashRedemption) {
         sendJson(res, 501, {
           error:
             'Penukaran kode CASH memerlukan sinkronisasi satu sumber dengan layanan payment/booth dan tidak dijalankan pada adminPublicServer terisolasi.',
@@ -606,6 +606,12 @@ export async function handleAdminApiRequest(req, res, options = {}) {
       const headers = result.retryAfterSeconds
         ? { 'Retry-After': String(result.retryAfterSeconds) }
         : {};
+      // CASH session proof is delivered only as an HttpOnly same-origin cookie.
+      // It is intentionally never placed in URL, browser storage, or response JSON.
+      if (result.ok && result.type === 'SESSION' && result.order?.orderId && result.unlockedSession?.paidSessionToken) {
+        const proof = encodeURIComponent(`${result.order.orderId}.${result.unlockedSession.paidSessionToken}`);
+        headers['Set-Cookie'] = `cekreklabs_paid_session=${proof}; Path=/api/payments/session/; HttpOnly; Secure; SameSite=Strict; Max-Age=1800`;
+      }
       sendJson(res, result.statusCode || (result.ok ? 200 : 400), result, headers);
       return true;
     }
@@ -1190,28 +1196,25 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/frames' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_frames ORDER BY sort_order ASC, created_at DESC');
-      const frames = [
-        ...getBuiltinFrames(),
-        ...rows.map((r) => ({
-          id: r.id,
-          sourceKey: `custom:${r.id}`,
-          origin: 'custom',
-          name: r.name,
-          category: r.category,
-          publicUrl: r.public_url,
-          width: Number(r.width),
-          height: Number(r.height),
-          printSizePreset: r.print_size_preset,
-          dpi: Number(r.dpi),
-          slots: JSON.parse(r.slots_json || '[]'),
-          sortOrder: Number(r.sort_order),
-          isActive: Boolean(r.is_active),
-          isFeatured: Boolean(r.is_featured),
-          version: Number(r.version),
-          createdAt: Number(r.created_at),
-          updatedAt: Number(r.updated_at),
-        })),
-      ];
+      const frames = rows.map((r) => ({
+        id: r.id,
+        sourceKey: r.id.startsWith('builtin-frame-') ? `builtin:${r.id}` : `custom:${r.id}`,
+        origin: r.id.startsWith('builtin-frame-') ? 'managed' : 'custom',
+        name: r.name,
+        category: r.category,
+        publicUrl: r.public_url,
+        width: Number(r.width),
+        height: Number(r.height),
+        printSizePreset: r.print_size_preset,
+        dpi: Number(r.dpi),
+        slots: JSON.parse(r.slots_json || '[]'),
+        sortOrder: Number(r.sort_order),
+        isActive: Boolean(r.is_active),
+        isFeatured: Boolean(r.is_featured),
+        version: Number(r.version),
+        createdAt: Number(r.created_at),
+        updatedAt: Number(r.updated_at),
+      }));
       sendJson(res, 200, { frames });
       return true;
     }
@@ -1483,21 +1486,18 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/stickers' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_stickers ORDER BY sort_order ASC, created_at DESC');
-      const stickers = [
-        ...getBuiltinStickers(),
-        ...rows.map((r) => ({
-          id: r.id,
-          sourceKey: `custom:${r.id}`,
-          origin: 'custom',
-          name: r.name,
-          category: r.category,
-          publicUrl: r.public_url,
-          defaultScale: Number(r.default_scale),
-          sortOrder: Number(r.sort_order),
-          isActive: Boolean(r.is_active),
-          createdAt: Number(r.created_at),
-        })),
-      ];
+      const stickers = rows.map((r) => ({
+        id: r.id,
+        sourceKey: r.id.startsWith('builtin-sticker-') ? `builtin:${r.id}` : `custom:${r.id}`,
+        origin: r.id.startsWith('builtin-sticker-') ? 'managed' : 'custom',
+        name: r.name,
+        category: r.category,
+        publicUrl: r.public_url,
+        defaultScale: Number(r.default_scale),
+        sortOrder: Number(r.sort_order),
+        isActive: Boolean(r.is_active),
+        createdAt: Number(r.created_at),
+      }));
       sendJson(res, 200, { stickers });
       return true;
     }
@@ -1596,23 +1596,20 @@ export async function handleAdminApiRequest(req, res, options = {}) {
     if (pathname === '/api/admin/idols' && method === 'GET') {
       const db = await getAdminDb();
       const rows = db.all('SELECT * FROM custom_idols ORDER BY sort_order ASC, created_at DESC');
-      const idols = [
-        ...getBuiltinIdols(),
-        ...rows.map((r) => ({
-          id: r.id,
-          sourceKey: `custom:${r.id}`,
-          origin: 'custom',
-          name: r.name,
-          groupName: r.group_name,
-          publicUrl: r.public_url,
-          defaultScale: Number(r.default_scale),
-          defaultX: Number(r.default_x),
-          defaultY: Number(r.default_y),
-          sortOrder: Number(r.sort_order),
-          isActive: Boolean(r.is_active),
-          createdAt: Number(r.created_at),
-        })),
-      ];
+      const idols = rows.map((r) => ({
+        id: r.id,
+        sourceKey: r.id.startsWith('builtin-idol-') ? `builtin:${r.id}` : `custom:${r.id}`,
+        origin: r.id.startsWith('builtin-idol-') ? 'managed' : 'custom',
+        name: r.name,
+        groupName: r.group_name,
+        publicUrl: r.public_url,
+        defaultScale: Number(r.default_scale),
+        defaultX: Number(r.default_x),
+        defaultY: Number(r.default_y),
+        sortOrder: Number(r.sort_order),
+        isActive: Boolean(r.is_active),
+        createdAt: Number(r.created_at),
+      }));
       sendJson(res, 200, { idols });
       return true;
     }

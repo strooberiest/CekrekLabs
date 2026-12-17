@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -46,22 +46,34 @@ function makeMockRes() {
 
 const TEST_SESSION_ID = 'bp-pin-test-0001';
 const TEST_SESSION_DIR = path.resolve(process.cwd(), '.booth-runtime', 'sessions', TEST_SESSION_ID);
+const TEST_OPERATOR_PIN = '987654';
+let previousOperatorPin;
 
-describe('Backend Operator PIN validation (BOOTH_OPERATOR_PIN=1508)', () => {
-  afterAll(() => {
-    fs.rmSync(TEST_SESSION_DIR, { recursive: true, force: true });
+describe('Backend Operator PIN validation', () => {
+  beforeAll(() => {
+    previousOperatorPin = process.env.BOOTH_OPERATOR_PIN;
+    process.env.BOOTH_OPERATOR_PIN = TEST_OPERATOR_PIN;
   });
 
-  it('loads BOOTH_OPERATOR_PIN=1508 from .env and never accepts 1234 or empty PIN', () => {
+  afterAll(() => {
+    fs.rmSync(TEST_SESSION_DIR, { recursive: true, force: true });
+    if (previousOperatorPin === undefined) {
+      delete process.env.BOOTH_OPERATOR_PIN;
+    } else {
+      process.env.BOOTH_OPERATOR_PIN = previousOperatorPin;
+    }
+  });
+
+  it('uses the configured PIN and never accepts a stale or empty PIN', () => {
     const cfg = getBoothConfig();
-    expect(cfg.operatorPin).toBe('1508');
+    expect(cfg.operatorPin).toBe(TEST_OPERATOR_PIN);
     expect(verifyOperatorPin('1234', cfg.operatorPin)).toBe(false);
     expect(verifyOperatorPin('', cfg.operatorPin)).toBe(false);
     expect(verifyOperatorPin('1234', '')).toBe(false);
-    expect(verifyOperatorPin('1508', cfg.operatorPin)).toBe(true);
+    expect(verifyOperatorPin(TEST_OPERATOR_PIN, cfg.operatorPin)).toBe(true);
   });
 
-  it('rejects PIN 1234 with 403 and accepts PIN 1508 with 202 on POST /api/booth/print/retry', async () => {
+  it('rejects a stale PIN with 403 and accepts the configured PIN with 202 on POST /api/booth/print/retry', async () => {
     // Prepare a realistic isolated error-state session on disk so we can verify real 202 retry
     fs.mkdirSync(TEST_SESSION_DIR, { recursive: true });
     fs.writeFileSync(path.join(TEST_SESSION_DIR, 'print-4r.png'), Buffer.from('PNG_TEST_STUB'));
@@ -108,12 +120,12 @@ describe('Backend Operator PIN validation (BOOTH_OPERATOR_PIN=1508)', () => {
       expect(resOld.result.statusCode).toBe(403);
       expect(resOld.result.json?.error).toBe('Invalid operator PIN.');
 
-      // 2) New PIN 1508 must be accepted with 202
+      // 2) Configured test PIN must be accepted with 202
       const resNew = makeMockRes();
       await handleBoothApiRequest(
         makeMockReq('POST', '/api/booth/print/retry', {
           sessionId: TEST_SESSION_ID,
-          operatorPin: '1508',
+          operatorPin: TEST_OPERATOR_PIN,
         }),
         resNew,
       );

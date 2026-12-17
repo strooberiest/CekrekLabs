@@ -14,8 +14,9 @@ ENV ADMIN_COOKIE_SECURE=true
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy ONLY the isolated admin/catalog server modules + CLI user bootstrapper
+# Copy ONLY the isolated admin/catalog server modules + CASH session bridge + CLI user bootstrapper
 COPY server/envLoader.mjs ./server/envLoader.mjs
+COPY server/paymentService.mjs ./server/paymentService.mjs
 COPY server/adminDb.mjs ./server/adminDb.mjs
 COPY server/adminAuth.mjs ./server/adminAuth.mjs
 COPY server/cashCodeService.mjs ./server/cashCodeService.mjs

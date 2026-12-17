@@ -279,13 +279,13 @@ export async function verifyPaidSessionOnBackend(params: {
   transientError?: boolean;
   session?: VerifiedBackendSessionInfo;
 }> {
-  const headers: Record<string, string> = {};
-  if (params.orderId) headers['X-Payment-Order-Id'] = params.orderId;
-  if (params.paidSessionToken) headers['X-Payment-Session-Token'] = params.paidSessionToken;
-
+  void params;
+  // CASH redemption establishes an HttpOnly session cookie. No bearer proof is
+  // sent from JavaScript during the normal browser verification path.
   const res = await fetch('/api/payments/session/verify', {
-    method: 'GET',
-    headers,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
     cache: 'no-store',
   });
   const data = (await res.json().catch(() => ({}))) as {

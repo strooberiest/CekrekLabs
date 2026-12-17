@@ -8,15 +8,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const catalogRoot = path.resolve(process.cwd(), 'catalog');
+const catalogRoot = path.resolve(process.env.CEKREKLABS_CATALOG_DIR || process.cwd(), 'catalog');
+const sourceManifestPaths = {
+  'frames.json': path.resolve(process.cwd(), 'src', 'data', 'frames.json'),
+  'stickers-manifest.json': path.resolve(process.cwd(), 'public', 'stickers', 'manifest.json'),
+  'idols-manifest.json': path.resolve(process.cwd(), 'public', 'idols', 'manifest.json'),
+};
 let cached = null;
 
 function readJson(filename, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(catalogRoot, filename), 'utf8'));
-  } catch {
-    return fallback;
+  for (const candidate of [path.join(catalogRoot, filename), sourceManifestPaths[filename]]) {
+    if (!candidate) continue;
+    try {
+      return JSON.parse(fs.readFileSync(candidate, 'utf8'));
+    } catch {
+      // Try the next known public manifest. This makes local/server tests use
+      // the same metadata that the production image copies to /catalog.
+    }
   }
+  return fallback;
 }
 
 function slotToRelative(slot, index, width, height) {
