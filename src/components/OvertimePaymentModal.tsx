@@ -64,6 +64,8 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
 
   const [otOrder, setOtOrder] = useState<PublicPaymentOrder | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrRenderError, setQrRenderError] = useState<string | null>(null);
+  const [qrRenderAttempt, setQrRenderAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,30 +140,68 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
     void loadOrCreateOvertimeQr(false);
   }, [loadOrCreateOvertimeQr]);
 
-  // Render crisp QRIS PNG on pure white background whenever qrString updates
+  // Render QRIS locally. PNG is preferred; SVG is a bounded fallback for
+  // kiosk/browser combinations where canvas PNG generation stalls or fails.
   useEffect(() => {
     const qrString = otOrder?.qrString;
+    setQrDataUrl(null);
+    setQrRenderError(null);
     if (!qrString) {
-      setQrDataUrl(null);
+      if (otOrder?.status === 'pending') {
+        setQrRenderError(
+          'Data QRIS tidak diterima dengan lengkap. Periksa status atau gunakan metode CASH.',
+        );
+      }
       return;
     }
+
     let active = true;
-    void QRCode.toDataURL(qrString, {
+    let timeoutId: number | null = null;
+    const pngPromise = QRCode.toDataURL(qrString, {
       errorCorrectionLevel: 'M',
       margin: 2,
       width: 240,
       color: { dark: '#000000', light: '#FFFFFF' },
-    })
+    });
+    const boundedPng = Promise.race<string>([
+      pngPromise,
+      new Promise<string>((_, reject) => {
+        timeoutId = window.setTimeout(() => reject(new Error('QRIS PNG timeout')), 4000);
+      }),
+    ]);
+
+    void boundedPng
+      .catch(async () => {
+        const svg = await QRCode.toString(qrString, {
+          type: 'svg',
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 240,
+          color: { dark: '#000000', light: '#FFFFFF' },
+        });
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      })
       .then((url) => {
-        if (active) setQrDataUrl(url);
+        if (!active) return;
+        setQrDataUrl(url);
+        setQrRenderError(null);
       })
       .catch(() => {
-        if (active) setQrDataUrl(null);
+        if (!active) return;
+        setQrDataUrl(null);
+        setQrRenderError(
+          'QRIS gagal ditampilkan pada perangkat ini. Coba muat ulang QR atau gunakan metode CASH.',
+        );
+      })
+      .finally(() => {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
       });
+
     return () => {
       active = false;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
     };
-  }, [otOrder?.qrString]);
+  }, [otOrder?.qrString, otOrder?.status, qrRenderAttempt]);
 
   // 1-second local clock for QRIS expiry countdown
   useEffect(() => {
@@ -523,6 +563,29 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                     size="sm"
                     onClick={() => void loadOrCreateOvertimeQr(true)}
                   />
+                </div>
+              ) : qrRenderError ? (
+                <div
+                  data-testid="overtime-qris-render-error"
+                  className="flex w-full flex-col items-center gap-3 bg-[#043C5E] p-5"
+                >
+                  <AlertTriangle className="h-8 w-8 text-[#FFE673]" />
+                  <p className="text-sm font-extrabold text-[#FFE673]">
+                    QRIS Tidak Dapat Ditampilkan
+                  </p>
+                  <p role="alert" className="text-xs text-[#D8EEFF]">
+                    {qrRenderError}
+                  </p>
+                  {otOrder?.qrString && (
+                    <BrickButton
+                      label="Muat Ulang Tampilan QR"
+                      color="yellow"
+                      studCount={4}
+                      studRows={1}
+                      size="sm"
+                      onClick={() => setQrRenderAttempt((attempt) => attempt + 1)}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-3">
