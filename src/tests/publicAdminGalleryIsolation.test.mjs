@@ -514,6 +514,90 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     }
   });
 
+  it('exposes gallery recovery link and path to authenticated admin for active galleries only', async () => {
+    await createAdminUser({
+      username: 'gallery_operator',
+      password: 'OperatorStrongPassword!99',
+      displayName: 'Gallery Operator',
+      role: 'OPERATOR',
+    });
+    const login = await dispatchHttp(adminServer, {
+      method: 'POST',
+      url: '/api/admin/auth/login',
+      body: { username: 'gallery_operator', password: 'OperatorStrongPassword!99' },
+    });
+    const cookie = String(login.headers['set-cookie'] || '').split(';')[0];
+
+    const activeToken = crypto.randomBytes(32).toString('base64url');
+    const activeHash = hashGalleryToken(activeToken);
+    fs.writeFileSync(
+      path.join(galleryDir, 'galleries', `${activeHash}.json`),
+      JSON.stringify(
+        {
+          galleryToken: activeToken,
+          tokenHash: activeHash,
+          sessionId: 'sess-active-recovery',
+          sessionCode: 'CL-261218-ABCD',
+          frameName: 'Classic 4 Slot',
+          createdAt: Date.now() - 2000,
+          expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+          galleryStatus: 'active',
+          uploadStatus: 'ready',
+          publicUrl: `https://cekreklabs.lab-ilkom.my.id/gallery/${activeToken}`,
+          localPath: `/gallery/${activeToken}`,
+          assets: [],
+        },
+        null,
+        2,
+      ),
+    );
+
+    const expiredToken = crypto.randomBytes(32).toString('base64url');
+    const expiredHash = hashGalleryToken(expiredToken);
+    fs.writeFileSync(
+      path.join(galleryDir, 'galleries', `${expiredHash}.json`),
+      JSON.stringify(
+        {
+          galleryToken: expiredToken,
+          tokenHash: expiredHash,
+          sessionId: 'sess-expired-recovery',
+          createdAt: Date.now() - 10 * 24 * 60 * 60 * 1000,
+          expiresAt: Date.now() - 1000,
+          galleryStatus: 'active',
+          uploadStatus: 'ready',
+          publicUrl: `https://cekreklabs.lab-ilkom.my.id/gallery/${expiredToken}`,
+          localPath: `/gallery/${expiredToken}`,
+          assets: [],
+        },
+        null,
+        2,
+      ),
+    );
+
+    const unauth = await dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/galleries' });
+    expect(unauth.status).toBe(401);
+
+    const authed = await dispatchHttp(adminServer, {
+      method: 'GET',
+      url: '/api/admin/galleries',
+      headers: { cookie },
+    });
+    expect(authed.status).toBe(200);
+    const list = authed.json().galleries;
+    const activeItem = list.find((g) => g.sessionId === 'sess-active-recovery');
+    const expiredItem = list.find((g) => g.sessionId === 'sess-expired-recovery');
+
+    expect(activeItem).toBeTruthy();
+    expect(activeItem.publicUrl).toBe(`https://cekreklabs.lab-ilkom.my.id/gallery/${activeToken}`);
+    expect(activeItem.localPath).toBe(`/gallery/${activeToken}`);
+    expect(activeItem.sessionCode).toBe('CL-261218-ABCD');
+
+    expect(expiredItem).toBeTruthy();
+    expect(expiredItem.galleryStatus).toBe('expired');
+    expect(expiredItem.publicUrl).toBeNull();
+    expect(expiredItem.localPath).toBeNull();
+  });
+
   it('strictly blocks all booth, camera, printer, media, SMTP, and internal payment routes on BOTH public servers', async () => {
     const blockedRoutes = [
       ['GET', '/api/booth/health'],

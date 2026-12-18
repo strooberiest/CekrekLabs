@@ -101,6 +101,7 @@ export function findGalleryBySessionId(sessionId) {
 
 export function listAllGalleriesMetadata() {
   if (!fs.existsSync(GALLERIES_DIR)) return [];
+  const cfg = getGalleryConfig();
   const now = Date.now();
   const out = [];
   for (const file of fs.readdirSync(GALLERIES_DIR)) {
@@ -109,11 +110,31 @@ export function listAllGalleriesMetadata() {
       const parsed = JSON.parse(fs.readFileSync(path.join(GALLERIES_DIR, file), 'utf8'));
       if (!parsed || !parsed.tokenHash) continue;
       const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
-      const totalBytes = assets.reduce((sum, a) => sum + (Number(a.sizeBytes) || 0), 0);
-      const isExpired = parsed.expiresAt && now >= Number(parsed.expiresAt);
+      const totalBytes = assets.reduce((sum, a) => sum + (Number(a.sizeBytes ?? a.size) || 0), 0);
+      const isExpired = Boolean(parsed.expiresAt && now >= Number(parsed.expiresAt));
+      const rawToken =
+        typeof parsed.galleryToken === 'string' && isValidTokenSyntax(parsed.galleryToken)
+          ? parsed.galleryToken
+          : null;
+      const localPath = isExpired
+        ? null
+        : rawToken
+          ? `/gallery/${rawToken}`
+          : typeof parsed.localPath === 'string' && parsed.localPath.startsWith('/gallery/')
+            ? parsed.localPath
+            : null;
+      const publicUrl = isExpired
+        ? null
+        : rawToken && cfg.publicBaseUrl
+          ? `${cfg.publicBaseUrl}/gallery/${rawToken}`
+          : typeof parsed.publicUrl === 'string' && parsed.publicUrl.trim()
+            ? parsed.publicUrl.trim()
+            : null;
       out.push({
         tokenHash: parsed.tokenHash,
         sessionId: parsed.sessionId,
+        sessionCode: typeof parsed.sessionCode === 'string' ? parsed.sessionCode : null,
+        frameName: typeof parsed.frameName === 'string' ? parsed.frameName : null,
         createdAt: Number(parsed.createdAt || 0),
         completedAt: Number(parsed.completedAt || parsed.createdAt || 0),
         expiresAt: Number(parsed.expiresAt || 0),
@@ -121,6 +142,8 @@ export function listAllGalleriesMetadata() {
         totalBytes,
         uploadStatus: parsed.uploadStatus || 'ready',
         galleryStatus: isExpired ? 'expired' : parsed.galleryStatus || 'active',
+        publicUrl,
+        localPath,
         autoDeleteScheduled: true,
       });
     } catch {

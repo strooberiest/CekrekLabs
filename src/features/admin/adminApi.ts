@@ -195,6 +195,8 @@ export interface AdminIdol {
 export interface AdminGalleryItem {
   tokenHash: string;
   sessionId: string;
+  sessionCode?: string | null;
+  frameName?: string | null;
   createdAt: number;
   completedAt: number;
   expiresAt: number;
@@ -202,6 +204,8 @@ export interface AdminGalleryItem {
   totalBytes: number;
   uploadStatus: string;
   galleryStatus: string;
+  publicUrl?: string | null;
+  localPath?: string | null;
   autoDeleteScheduled: boolean;
 }
 

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OvertimePaymentModal } from '../components/OvertimePaymentModal';
 
 const createOrResumeOvertimeOrder = vi.fn();
 const pollOvertimeOrderStatus = vi.fn();
+const redeemCashPaymentCode = vi.fn();
 const toDataURL = vi.fn();
 const toString = vi.fn();
 
@@ -12,7 +13,7 @@ vi.mock('../features/payments/paymentApi', () => ({
   pollOvertimeOrderStatus: (...args: unknown[]) => pollOvertimeOrderStatus(...args),
   operatorConfirmCashOvertime: vi.fn(),
   operatorWaiveOvertimeFee: vi.fn(),
-  redeemCashPaymentCode: vi.fn(),
+  redeemCashPaymentCode: (...args: unknown[]) => redeemCashPaymentCode(...args),
 }));
 
 vi.mock('qrcode', () => ({
@@ -51,6 +52,7 @@ describe('OvertimePaymentModal QR terminal states', () => {
   beforeEach(() => {
     createOrResumeOvertimeOrder.mockReset();
     pollOvertimeOrderStatus.mockReset();
+    redeemCashPaymentCode.mockReset();
     toDataURL.mockReset();
     toString.mockReset();
   });
@@ -103,5 +105,47 @@ describe('OvertimePaymentModal QR terminal states', () => {
     const image = await screen.findByTestId('overtime-qris-image');
     await waitFor(() => expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/));
     expect(screen.queryByTestId('overtime-qris-render-error')).toBeNull();
+  });
+
+  it('supports pasting 6-digit overtime CASH code and submitting with Enter', async () => {
+    createOrResumeOvertimeOrder.mockResolvedValue({
+      alreadyPaid: false,
+      reusedPendingOrder: false,
+      overtimeStatus: 'pending',
+      order: makeOvertimeOrder('000201010212TESTQRIS6304ABCD'),
+    });
+    toDataURL.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
+    redeemCashPaymentCode.mockResolvedValue({ ok: true });
+
+    render(
+      <OvertimePaymentModal
+        orderId="ord_parent_01"
+        paidSessionToken="tok_parent_01"
+        sessionId="bp_parent_01"
+        totalUsageSeconds={1200}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('overtime-tab-cash'));
+    const input = screen.getByTestId('overtime-cash-code-input') as HTMLInputElement;
+
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: { getData: () => '48-29 10' },
+    });
+    window.dispatchEvent(pasteEvent);
+
+    await waitFor(() => expect(input.value).toBe('482910'));
+
+    fireEvent.keyDown(window, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(redeemCashPaymentCode).toHaveBeenCalledWith({
+        code: '482910',
+        packageId: 'OVERTIME',
+        sessionId: 'bp_parent_01',
+      }),
+    );
+    expect(await screen.findByTestId('overtime-payment-success')).toBeInTheDocument();
   });
 });

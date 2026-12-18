@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   Camera,
   Check,
+  Copy,
+  ExternalLink,
   Printer,
+  QrCode,
   RefreshCw,
   Save,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import {
   adminApi,
@@ -19,11 +24,24 @@ import {
 } from '../../features/admin/adminApi';
 
 /* ======================== 1. GALLERIES PAGE ======================== */
+function resolveGalleryShareUrl(item: AdminGalleryItem): string | null {
+  if (item.galleryStatus === 'expired') return null;
+  if (item.publicUrl && item.publicUrl.trim()) return item.publicUrl.trim();
+  if (item.localPath && typeof window !== 'undefined') {
+    return `${window.location.origin}${item.localPath}`;
+  }
+  return item.localPath ?? null;
+}
+
 export const AdminGalleriesPage: React.FC = () => {
   const { user } = useOutletContext<{ user: AdminUser }>();
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
   const [galleries, setGalleries] = useState<AdminGalleryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [copiedHash, setCopiedHash] = useState<string | null>(null);
+  const [qrModalItem, setQrModalItem] = useState<AdminGalleryItem | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,13 +57,66 @@ export const AdminGalleriesPage: React.FC = () => {
     void load();
   }, [load]);
 
+  const qrModalUrl = qrModalItem ? resolveGalleryShareUrl(qrModalItem) : null;
+
+  useEffect(() => {
+    if (!qrModalUrl) {
+      setQrDataUrl(null);
+      setQrLoading(false);
+      return;
+    }
+    let active = true;
+    setQrLoading(true);
+    setQrDataUrl(null);
+    void QRCode.toDataURL(qrModalUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 260,
+      color: { dark: '#0B2540', light: '#FFFFFF' },
+    })
+      .catch(async () => {
+        const svg = await QRCode.toString(qrModalUrl, {
+          type: 'svg',
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 260,
+          color: { dark: '#0B2540', light: '#FFFFFF' },
+        });
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl(null);
+      })
+      .finally(() => {
+        if (active) setQrLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [qrModalUrl]);
+
+  const handleCopyUrl = useCallback(async (tokenHash: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedHash(tokenHash);
+      window.setTimeout(() => {
+        setCopiedHash((cur) => (cur === tokenHash ? null : cur));
+      }, 2000);
+    } catch {
+      window.prompt('Salin link galeri berikut:', url);
+    }
+  }, []);
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="font-display text-2xl font-black text-[#0B2540]">Manajemen Galeri Digital</h1>
           <p className="text-xs text-slate-500">
-            Metadata galeri pribadi (penghapusan otomatis 7 hari · isi foto pelanggan dilindungi privasi)
+            Pemulihan link &amp; QR galeri pribadi pelanggan (penghapusan otomatis 7 hari)
           </p>
         </div>
         <button
@@ -68,7 +139,7 @@ export const AdminGalleriesPage: React.FC = () => {
               <th className="px-3 py-2.5">Upload</th>
               <th className="px-3 py-2.5">Kedaluwarsa (7 Hari)</th>
               <th className="px-3 py-2.5">Status</th>
-              {isSuperAdmin && <th className="px-3 py-2.5">Aksi</th>}
+              <th className="px-3 py-2.5">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -85,38 +156,195 @@ export const AdminGalleriesPage: React.FC = () => {
                 </td>
               </tr>
             ) : (
-              galleries.map((g) => (
-                <tr key={g.tokenHash} className="hover:bg-slate-50">
-                  <td className="px-3 py-2 font-mono font-bold text-[#0B2540]">{g.sessionId}</td>
-                  <td className="px-3 py-2">{new Date(g.createdAt).toLocaleString('id-ID')}</td>
-                  <td className="px-3 py-2 font-mono">{g.fileCount} file</td>
-                  <td className="px-3 py-2 font-mono">
-                    {(g.totalBytes / (1024 * 1024)).toFixed(2)} MB
-                  </td>
-                  <td className="px-3 py-2 uppercase font-bold text-emerald-700">{g.uploadStatus}</td>
-                  <td className="px-3 py-2">{new Date(g.expiresAt).toLocaleString('id-ID')}</td>
-                  <td className="px-3 py-2 uppercase font-bold">{g.galleryStatus}</td>
-                  {isSuperAdmin && (
+              galleries.map((g) => {
+                const shareUrl = resolveGalleryShareUrl(g);
+                const isCopied = copiedHash === g.tokenHash;
+                return (
+                  <tr key={g.tokenHash} className="hover:bg-slate-50">
                     <td className="px-3 py-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!window.confirm(`Hapus permanen galeri & seluruh file sesi ${g.sessionId}?`)) return;
-                          await adminApi.deleteGallery(g.tokenHash);
-                          await load();
-                        }}
-                        className="inline-flex items-center gap-1 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
-                      >
-                        <Trash2 className="h-3 w-3" /> Hapus
-                      </button>
+                      <div className="font-mono font-bold text-[#0B2540]">{g.sessionId}</div>
+                      {(g.sessionCode || g.frameName) && (
+                        <div className="text-[10px] text-slate-500">
+                          {[g.sessionCode, g.frameName].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </td>
-                  )}
-                </tr>
-              ))
+                    <td className="px-3 py-2">{new Date(g.createdAt).toLocaleString('id-ID')}</td>
+                    <td className="px-3 py-2 font-mono">{g.fileCount} file</td>
+                    <td className="px-3 py-2 font-mono">
+                      {(g.totalBytes / (1024 * 1024)).toFixed(2)} MB
+                    </td>
+                    <td className="px-3 py-2 uppercase font-bold text-emerald-700">{g.uploadStatus}</td>
+                    <td className="px-3 py-2">{new Date(g.expiresAt).toLocaleString('id-ID')}</td>
+                    <td className="px-3 py-2 uppercase font-bold">{g.galleryStatus}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {shareUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              data-testid={`gallery-copy-${g.sessionId}`}
+                              onClick={() => void handleCopyUrl(g.tokenHash, shareUrl)}
+                              className="inline-flex items-center gap-1 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-[#0B2540] hover:bg-sky-100"
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-600" /> Tersalin
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" /> Salin Link
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`gallery-qr-${g.sessionId}`}
+                              onClick={() => setQrModalItem(g)}
+                              className="inline-flex items-center gap-1 bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-[#0B2540] hover:bg-amber-200"
+                            >
+                              <QrCode className="h-3 w-3" /> QR
+                            </button>
+                            <a
+                              href={shareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                              title="Buka halaman galeri di tab baru"
+                            >
+                              <ExternalLink className="h-3 w-3" /> Buka
+                            </a>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Tidak tersedia</span>
+                        )}
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Hapus permanen galeri & seluruh file sesi ${g.sessionId}?`)) return;
+                              await adminApi.deleteGallery(g.tokenHash);
+                              await load();
+                            }}
+                            className="inline-flex items-center gap-1 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" /> Hapus
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
+
+      {/* Modal Tampilan QR & Link Galeri untuk Pelanggan */}
+      {qrModalItem && qrModalUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-gallery-qr-title"
+          data-testid="admin-gallery-qr-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          onClick={() => setQrModalItem(null)}
+        >
+          <div
+            className="w-full max-w-md border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="admin-gallery-qr-title"
+                  className="font-display text-lg font-black text-[#0B2540]"
+                >
+                  QR &amp; Link Galeri Pelanggan
+                </h2>
+                <p className="mt-0.5 font-mono text-xs text-slate-500">
+                  {qrModalItem.sessionId}
+                  {qrModalItem.sessionCode ? ` · ${qrModalItem.sessionCode}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup modal QR galeri"
+                onClick={() => setQrModalItem(null)}
+                className="p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col items-center gap-3">
+              <div className="border border-slate-200 bg-white p-3 shadow-sm">
+                {qrLoading ? (
+                  <div className="flex h-[240px] w-[240px] items-center justify-center text-xs text-slate-400">
+                    Membuat QR...
+                  </div>
+                ) : qrDataUrl ? (
+                  <img
+                    data-testid="admin-gallery-qr-image"
+                    src={qrDataUrl}
+                    alt={`QR Galeri ${qrModalItem.sessionId}`}
+                    className="h-[240px] w-[240px] object-contain"
+                  />
+                ) : (
+                  <div className="flex h-[240px] w-[240px] items-center justify-center text-xs text-red-600">
+                    Gagal menampilkan QR. Gunakan link di bawah.
+                  </div>
+                )}
+              </div>
+
+              <div className="w-full space-y-2">
+                <label className="block text-[11px] font-bold uppercase text-slate-500">
+                  Link Galeri Pribadi
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={qrModalUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full border border-slate-300 bg-slate-50 px-2.5 py-2 font-mono text-[11px] text-[#0B2540]"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl(qrModalItem.tokenHash, qrModalUrl)}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 bg-[#0B2540] px-3 py-2 text-xs font-bold text-white hover:bg-[#12385E]"
+                  >
+                    {copiedHash === qrModalItem.tokenHash ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" /> Link Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> Salin Link
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={qrModalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#0B2540] hover:bg-slate-50"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Buka Galeri
+                  </a>
+                </div>
+              </div>
+
+              <p className="text-center text-[11px] text-slate-500">
+                Berlaku hingga{' '}
+                <strong>{new Date(qrModalItem.expiresAt).toLocaleString('id-ID')}</strong> (
+                {qrModalItem.fileCount} file)
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

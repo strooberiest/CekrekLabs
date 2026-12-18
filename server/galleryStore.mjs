@@ -63,6 +63,9 @@ export function listAllGalleriesMetadata() {
   const { galleriesDir } = getGalleryPaths();
   if (!fs.existsSync(galleriesDir)) return [];
   const now = Date.now();
+  const publicBaseUrl = String(process.env.PUBLIC_GALLERY_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
   const out = [];
   for (const file of fs.readdirSync(galleriesDir)) {
     if (!file.endsWith('.json')) continue;
@@ -71,10 +74,30 @@ export function listAllGalleriesMetadata() {
       if (!parsed || !parsed.tokenHash) continue;
       const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
       const totalBytes = assets.reduce((sum, a) => sum + (Number(a.sizeBytes ?? a.size) || 0), 0);
-      const isExpired = parsed.expiresAt && now >= Number(parsed.expiresAt);
+      const isExpired = Boolean(parsed.expiresAt && now >= Number(parsed.expiresAt));
+      const rawToken =
+        typeof parsed.galleryToken === 'string' && isValidTokenSyntax(parsed.galleryToken)
+          ? parsed.galleryToken
+          : null;
+      const localPath = isExpired
+        ? null
+        : rawToken
+          ? `/gallery/${rawToken}`
+          : typeof parsed.localPath === 'string' && parsed.localPath.startsWith('/gallery/')
+            ? parsed.localPath
+            : null;
+      const publicUrl = isExpired
+        ? null
+        : rawToken && publicBaseUrl
+          ? `${publicBaseUrl}/gallery/${rawToken}`
+          : typeof parsed.publicUrl === 'string' && parsed.publicUrl.trim()
+            ? parsed.publicUrl.trim()
+            : null;
       out.push({
         tokenHash: parsed.tokenHash,
         sessionId: parsed.sessionId,
+        sessionCode: typeof parsed.sessionCode === 'string' ? parsed.sessionCode : null,
+        frameName: typeof parsed.frameName === 'string' ? parsed.frameName : null,
         createdAt: Number(parsed.createdAt || 0),
         completedAt: Number(parsed.completedAt || parsed.createdAt || 0),
         expiresAt: Number(parsed.expiresAt || 0),
@@ -82,6 +105,8 @@ export function listAllGalleriesMetadata() {
         totalBytes,
         uploadStatus: parsed.uploadStatus || 'ready',
         galleryStatus: isExpired ? 'expired' : parsed.galleryStatus || 'active',
+        publicUrl,
+        localPath,
         autoDeleteScheduled: true,
       });
     } catch {

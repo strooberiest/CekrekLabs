@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -49,6 +49,8 @@ export const FilterUnlockModal: React.FC<FilterUnlockModalProps> = ({
   // CASH 6-digit code state
   const [cashCode, setCashCode] = useState('');
   const [cashBusy, setCashBusy] = useState(false);
+  const cashInputRef = useRef<HTMLInputElement | null>(null);
+  const cashSubmittingRef = useRef(false);
 
   const triggerSuccess = useCallback(() => {
     setSucceeded(true);
@@ -138,6 +140,96 @@ export const FilterUnlockModal: React.FC<FilterUnlockModalProps> = ({
     };
   }, [open, order, orderAccessToken, succeeded, tab, triggerSuccess]);
 
+  const handleCashSubmit = useCallback(async () => {
+    if (cashCode.length !== 6 || cashSubmittingRef.current) return;
+    cashSubmittingRef.current = true;
+    setCashBusy(true);
+    setError(null);
+    try {
+      await redeemCashPaymentCode({
+        code: cashCode,
+        packageId: 'FILTER_UPGRADE',
+        sessionId,
+      });
+      triggerSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kode unlock filter tidak valid.');
+    } finally {
+      cashSubmittingRef.current = false;
+      setCashBusy(false);
+    }
+  }, [cashCode, sessionId, triggerSuccess]);
+
+  // Auto-focus hidden numeric input when CASH tab is active
+  useEffect(() => {
+    if (!open || tab !== 'CASH' || succeeded) return;
+    const id = window.setTimeout(() => cashInputRef.current?.focus(), 60);
+    return () => window.clearTimeout(id);
+  }, [open, succeeded, tab]);
+
+  // Unified physical keyboard & paste handler when CASH tab is active (matches PaymentPage)
+  useEffect(() => {
+    if (!open || tab !== 'CASH' || succeeded) return;
+
+    const isOtherEditableTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target === cashInputRef.current) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isOtherEditableTarget(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        setError(null);
+        setCashCode((prev) => (prev.length < 6 ? prev + e.key : prev));
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        setError(null);
+        setCashCode((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        if (cashSubmittingRef.current) return;
+        setError(null);
+        setCashCode('');
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (cashCode.length === 6 && !cashSubmittingRef.current) {
+          void handleCashSubmit();
+        }
+      }
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      if (isOtherEditableTarget(e.target)) return;
+      const pasted = e.clipboardData?.getData('text') || '';
+      const digits = pasted.replace(/\D+/g, '').slice(0, 6);
+      if (!digits) return;
+      e.preventDefault();
+      if (cashSubmittingRef.current) return;
+      setError(null);
+      setCashCode(digits);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('paste', handlePaste);
+    };
+  }, [cashCode.length, handleCashSubmit, open, succeeded, tab]);
+
   if (!open) return null;
 
   const handleManualCheck = async () => {
@@ -158,24 +250,6 @@ export const FilterUnlockModal: React.FC<FilterUnlockModalProps> = ({
       setError(err instanceof Error ? err.message : 'Gagal memeriksa status pembayaran.');
     } finally {
       setChecking(false);
-    }
-  };
-
-  const handleCashSubmit = async () => {
-    if (cashCode.length !== 6) return;
-    setCashBusy(true);
-    setError(null);
-    try {
-      await redeemCashPaymentCode({
-        code: cashCode,
-        packageId: 'FILTER_UPGRADE',
-        sessionId,
-      });
-      triggerSuccess();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kode unlock filter tidak valid.');
-    } finally {
-      setCashBusy(false);
     }
   };
 
@@ -320,49 +394,99 @@ export const FilterUnlockModal: React.FC<FilterUnlockModalProps> = ({
             ) : (
               <div className="flex flex-col items-center gap-3 bg-[#043452] p-4">
                 <p className="text-center text-xs text-[#CBE6FA]">
-                  Bayar tunai <strong>Rp5.000</strong> kepada petugas, lalu masukkan kode 6 digit untuk sesi{' '}
+                  Bayar tunai <strong>Rp5.000</strong> kepada petugas, lalu masukkan atau tempel (
+                  <kbd className="font-mono text-[#FFE673]">Ctrl+V</kbd>) kode 6 digit untuk sesi{' '}
                   <span className="font-mono text-[#FFE673]">{sessionId}</span>.
                 </p>
-                <div className="grid w-full grid-cols-6 gap-1.5">
-                  {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <div
-                      key={i}
-                      className="flex h-11 items-center justify-center border-2 border-[#1E5C85] bg-[#062236] font-mono text-lg font-black text-[#FFCC13]"
-                    >
-                      {cashCode[i] ?? '•'}
-                    </div>
-                  ))}
+                <div
+                  data-testid="filter-unlock-cash-code-display"
+                  aria-label="Kode unlock filter 6 digit"
+                  onClick={() => cashInputRef.current?.focus()}
+                  className="grid w-full cursor-text grid-cols-6 gap-1.5"
+                >
+                  {[0, 1, 2, 3, 4, 5].map((i) => {
+                    const isFilled = Boolean(cashCode[i]);
+                    const isActiveSlot = i === cashCode.length && cashCode.length < 6;
+                    return (
+                      <div
+                        key={i}
+                        data-active-slot={isActiveSlot ? 'true' : 'false'}
+                        className={`flex h-11 items-center justify-center border-2 font-mono text-lg font-black transition-colors ${
+                          isFilled
+                            ? 'border-[#FFCC13] bg-[#0B3654] text-[#FFCC13]'
+                            : isActiveSlot
+                              ? 'border-[#FFE673] bg-[#082E49] text-[#FFE673] ring-2 ring-[#FFCC13]/50'
+                              : 'border-[#1E5C85] bg-[#062236] text-[#5B8EB0]'
+                        }`}
+                      >
+                        {cashCode[i] ?? (isActiveSlot ? '_' : '•')}
+                      </div>
+                    );
+                  })}
                 </div>
+                <input
+                  ref={cashInputRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  aria-label="Input kode unlock filter 6 digit"
+                  data-testid="filter-unlock-cash-code-input"
+                  value={cashCode}
+                  onChange={(e) => {
+                    if (cashSubmittingRef.current) return;
+                    const digits = e.target.value.replace(/\D+/g, '').slice(0, 6);
+                    setCashCode(digits);
+                    setError(null);
+                  }}
+                  className="sr-only"
+                />
                 <div className="grid w-full grid-cols-3 gap-1.5">
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
                     <button
                       key={d}
                       type="button"
-                      onClick={() => setCashCode((p) => (p.length < 6 ? p + d : p))}
-                      className="h-10 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D]"
+                      disabled={cashBusy}
+                      onClick={() => {
+                        setError(null);
+                        setCashCode((p) => (p.length < 6 ? p + d : p));
+                      }}
+                      className="h-10 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D] disabled:opacity-50"
                     >
                       {d}
                     </button>
                   ))}
                   <button
                     type="button"
-                    onClick={() => setCashCode('')}
-                    className="h-10 bg-[#C9221F] text-[11px] font-black uppercase text-white"
+                    disabled={cashBusy}
+                    onClick={() => {
+                      setError(null);
+                      setCashCode('');
+                    }}
+                    className="h-10 bg-[#C9221F] text-[11px] font-black uppercase text-white disabled:opacity-50"
                   >
                     Hapus
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCashCode((p) => (p.length < 6 ? p + '0' : p))}
-                    className="h-10 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D]"
+                    disabled={cashBusy}
+                    onClick={() => {
+                      setError(null);
+                      setCashCode((p) => (p.length < 6 ? p + '0' : p));
+                    }}
+                    className="h-10 bg-[#0B3E61] font-mono text-base font-black text-white hover:bg-[#10517D] disabled:opacity-50"
                   >
                     0
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCashCode((p) => p.slice(0, -1))}
+                    disabled={cashBusy}
+                    onClick={() => {
+                      setError(null);
+                      setCashCode((p) => p.slice(0, -1));
+                    }}
                     aria-label="Hapus digit"
-                    className="flex h-10 items-center justify-center bg-[#082F4A] text-white"
+                    className="flex h-10 items-center justify-center bg-[#082F4A] text-white disabled:opacity-50"
                   >
                     <Delete className="h-4 w-4" />
                   </button>
