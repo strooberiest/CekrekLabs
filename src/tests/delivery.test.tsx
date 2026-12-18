@@ -241,6 +241,16 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
     );
     expect(screen.getByTestId('gallery-counter')).toHaveTextContent('1/4');
 
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => undefined) },
+    });
+    fireEvent.click(screen.getByTestId('gallery-access-btn'));
+    expect(await screen.findByRole('dialog', { name: /link & qr galeri/i })).toBeInTheDocument();
+    expect(await screen.findByTestId('gallery-access-qr')).toHaveAttribute('src');
+    fireEvent.click(screen.getByRole('button', { name: /salin link galeri/i }));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
+
     // Navigate to item #2 (Framed Live Photo MP4) -> renders <video> player
     fireEvent.click(screen.getByTestId('gallery-next-btn'));
     expect(screen.getByTestId('gallery-counter')).toHaveTextContent('2/4');

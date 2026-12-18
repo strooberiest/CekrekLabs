@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   Film,
   FolderArchive,
   Image as ImageIcon,
   Loader2,
+  QrCode,
   Share2,
   Sparkles,
+  X,
 } from 'lucide-react';
 
 interface GalleryAssetItem {
@@ -87,6 +91,10 @@ export const GalleryPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [sharing, setSharing] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [accessQr, setAccessQr] = useState<string | null>(null);
+  const [accessQrError, setAccessQrError] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   // Enforce noindex, nofollow on private unlisted gallery pages
   useEffect(() => {
@@ -174,6 +182,48 @@ export const GalleryPage: React.FC = () => {
 
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
+  const galleryUrl =
+    typeof window === 'undefined' ? '' : new URL(window.location.href, window.location.origin).href;
+
+  const openGalleryAccess = async () => {
+    setAccessOpen(true);
+    setAccessQr(null);
+    setAccessQrError(null);
+    setLinkCopied(false);
+    try {
+      setAccessQr(
+        await QRCode.toDataURL(galleryUrl, {
+          width: 360,
+          margin: 2,
+          errorCorrectionLevel: 'M',
+        }),
+      );
+    } catch {
+      setAccessQrError('QR tidak dapat dibuat. Gunakan tombol Salin Link.');
+    }
+  };
+
+  const copyGalleryLink = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(galleryUrl);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = galleryUrl;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        if (!copied) throw new Error('copy failed');
+      }
+      setLinkCopied(true);
+    } catch {
+      setAccessQrError('Link gagal disalin otomatis. Tekan lama link di bawah lalu salin.');
+    }
+  };
+
   const handleShareCurrent = async () => {
     if (!currentAsset || !canShare || sharing) return;
     setSharing(true);
@@ -260,15 +310,26 @@ export const GalleryPage: React.FC = () => {
             </div>
           </div>
 
-          <a
-            href={gallery.downloadAllUrl}
-            download="CekrekLabs-Session.zip"
-            data-testid="gallery-download-all-btn"
-            className="inline-flex items-center gap-2 bg-[#17222C] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#273847] sm:text-sm"
-          >
-            <FolderArchive className="h-4 w-4 text-[#FFCC13]" />
-            <span>Download Semua</span>
-          </a>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              data-testid="gallery-access-btn"
+              onClick={() => void openGalleryAccess()}
+              className="inline-flex items-center gap-2 border border-[#17222C] bg-white px-3 py-2 text-xs font-bold text-[#17222C] transition-colors hover:bg-[#F3F4F6] sm:text-sm"
+            >
+              <QrCode className="h-4 w-4" />
+              <span>Link & QR</span>
+            </button>
+            <a
+              href={gallery.downloadAllUrl}
+              download="CekrekLabs-Session.zip"
+              data-testid="gallery-download-all-btn"
+              className="inline-flex items-center gap-2 bg-[#17222C] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#273847] sm:text-sm"
+            >
+              <FolderArchive className="h-4 w-4 text-[#FFCC13]" />
+              <span>Download Semua</span>
+            </a>
+          </div>
         </div>
 
         {/* Clear 7-day expiry notice */}
@@ -456,6 +517,66 @@ export const GalleryPage: React.FC = () => {
             })}
           </div>
         </nav>
+      )}
+
+      {accessOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Link & QR Galeri"
+          onClick={() => setAccessOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm border border-[#E5E7EB] bg-white p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[#17222C]">Link & QR Galeri</h2>
+                <p className="mt-1 text-xs text-[#6B7280]">
+                  Simpan atau bagikan sebelum galeri kedaluwarsa.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup link dan QR"
+                onClick={() => setAccessOpen(false)}
+                className="p-1 text-[#52606D] hover:bg-[#F3F4F6]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex min-h-48 items-center justify-center bg-[#F8FAFC] p-3">
+              {accessQr ? (
+                <img
+                  data-testid="gallery-access-qr"
+                  src={accessQr}
+                  alt="QR link galeri pribadi"
+                  className="h-48 w-48"
+                />
+              ) : accessQrError ? (
+                <p className="text-center text-xs font-semibold text-[#B42318]">{accessQrError}</p>
+              ) : (
+                <Loader2 className="h-7 w-7 animate-spin text-[#17222C]" />
+              )}
+            </div>
+
+            <p className="mt-3 break-all border border-[#E5E7EB] bg-[#FAFAFA] p-2 font-mono text-[10px] text-[#52606D]">
+              {galleryUrl}
+            </p>
+            <button
+              type="button"
+              aria-label="Salin link galeri"
+              onClick={() => void copyGalleryLink()}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 bg-[#FFCC13] px-4 py-2.5 text-sm font-extrabold text-[#17222C] hover:brightness-95"
+            >
+              <Copy className="h-4 w-4" />
+              {linkCopied ? 'Link Tersalin' : 'Salin Link'}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
