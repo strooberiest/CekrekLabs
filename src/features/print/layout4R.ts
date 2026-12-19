@@ -28,46 +28,35 @@ export interface DualStrip4RLayout {
 
 /**
  * Pure placement geometry placing two identical copies of the final photostrip
- * cleanly inside the left (0..600) and right (600..1200) halves of a 4R sheet.
- * Preserves exact original strip aspect ratio without stretching or clipping.
+ * cleanly edge-to-edge inside the left (0..600) and right (600..1200) halves
+ * of a 4R sheet. Photostrip assets are normalized to the matching 1:3 ratio.
  */
 export function computeDualStrip4RLayout(
-  stripWidth: number,
-  stripHeight: number,
+  _stripWidth: number,
+  _stripHeight: number,
   sheetWidth = SHEET_4R_WIDTH,
   sheetHeight = SHEET_4R_HEIGHT,
 ): DualStrip4RLayout {
-  const safeW = Math.max(1, stripWidth);
-  const safeH = Math.max(1, stripHeight);
-  const halfW = sheetWidth / 2;
+  const leftWidth = Math.floor(sheetWidth / 2);
+  const rightWidth = sheetWidth - leftWidth;
 
-  // Small safe margin for clean crack-'n-share perforation & Epson L3110 edge tolerances
-  const padX = Math.round(halfW * 0.015); // ~9px per side
-  const padY = Math.round(sheetHeight * 0.01); // ~18px top/bottom
-  const availW = halfW - padX * 2;
-  const availH = sheetHeight - padY * 2;
-
-  const scale = Math.min(availW / safeW, availH / safeH);
-  const drawW = Math.round(safeW * scale);
-  const drawH = Math.round(safeH * scale);
-
-  const offsetX = Math.round((halfW - drawW) / 2);
-  const offsetY = Math.round((sheetHeight - drawH) / 2);
-
+  // Photostrip templates are normalized to a 1:3 ratio, matching each 2×6-inch
+  // half of a 4R sheet. Fill both halves edge-to-edge; printer borderless handling
+  // belongs to the print driver and must not be baked in as white canvas padding.
   return {
     sheetWidth,
     sheetHeight,
     leftStrip: {
-      x: offsetX,
-      y: offsetY,
-      width: drawW,
-      height: drawH,
+      x: 0,
+      y: 0,
+      width: leftWidth,
+      height: sheetHeight,
     },
     rightStrip: {
-      x: halfW + offsetX,
-      y: offsetY,
-      width: drawW,
-      height: drawH,
+      x: leftWidth,
+      y: 0,
+      width: rightWidth,
+      height: sheetHeight,
     },
   };
 }

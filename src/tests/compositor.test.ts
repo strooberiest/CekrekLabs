@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { computeCoverCropRect, getFilterCss } from '../features/export/compositor';
-import { computePrintStripRenderSize } from '../features/print/layout4R';
+import {
+  computeDualStrip4RLayout,
+  computePrintStripRenderSize,
+} from '../features/print/layout4R';
 
 describe('Cover-Crop Math & Filter Policy', () => {
   it('covers a landscape slot with a portrait photo without leaving empty borders', () => {
@@ -48,14 +51,15 @@ describe('Cover-Crop Math & Filter Policy', () => {
   it('renders low-resolution photostrip templates directly at their 4R print dimensions', () => {
     const y2k = computePrintStripRenderSize(213, 638);
 
-    expect(y2k.width).toBeGreaterThanOrEqual(580);
-    expect(y2k.height).toBeGreaterThanOrEqual(1700);
+    expect(y2k).toEqual({ width: 600, height: 1800 });
     expect(y2k.width).toBeGreaterThan(213);
     expect(y2k.height).toBeGreaterThan(638);
-    expect(y2k.width / y2k.height).toBeCloseTo(213 / 638, 2);
 
     const alreadyLarge = computePrintStripRenderSize(664, 1992);
-    expect(alreadyLarge.width).toBeGreaterThanOrEqual(580);
-    expect(alreadyLarge.height).toBeGreaterThanOrEqual(1700);
+    expect(alreadyLarge).toEqual({ width: 600, height: 1800 });
+
+    const layout = computeDualStrip4RLayout(213, 638);
+    expect(layout.leftStrip).toEqual({ x: 0, y: 0, width: 600, height: 1800 });
+    expect(layout.rightStrip).toEqual({ x: 600, y: 0, width: 600, height: 1800 });
   });
 });
