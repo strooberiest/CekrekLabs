@@ -73,6 +73,19 @@ export function computeDualStrip4RLayout(
 }
 
 /**
+ * Returns the exact pixel dimensions available to one strip on the final 4R sheet.
+ * Final compositing must render directly at this size instead of first rendering at
+ * a low-resolution frame asset size and enlarging the flattened result afterwards.
+ */
+export function computePrintStripRenderSize(
+  stripWidth: number,
+  stripHeight: number,
+): { width: number; height: number } {
+  const { leftStrip } = computeDualStrip4RLayout(stripWidth, stripHeight);
+  return { width: leftStrip.width, height: leftStrip.height };
+}
+
+/**
  * Composes two identical HD copies of `stripCanvas` onto a 1200×1800px 4R sheet.
  */
 export function composeDualStrip4RCanvas(stripCanvas: HTMLCanvasElement): HTMLCanvasElement {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeCoverCropRect, getFilterCss } from '../features/export/compositor';
+import { computePrintStripRenderSize } from '../features/print/layout4R';
 
 describe('Cover-Crop Math & Filter Policy', () => {
   it('covers a landscape slot with a portrait photo without leaving empty borders', () => {
@@ -42,5 +43,19 @@ describe('Cover-Crop Math & Filter Policy', () => {
     expect(getFilterCss('bw')).toContain('grayscale');
     expect(getFilterCss('warm')).toContain('sepia');
     expect(getFilterCss('kodak-portra')).toContain('saturate');
+  });
+
+  it('renders low-resolution photostrip templates directly at their 4R print dimensions', () => {
+    const y2k = computePrintStripRenderSize(213, 638);
+
+    expect(y2k.width).toBeGreaterThanOrEqual(580);
+    expect(y2k.height).toBeGreaterThanOrEqual(1700);
+    expect(y2k.width).toBeGreaterThan(213);
+    expect(y2k.height).toBeGreaterThan(638);
+    expect(y2k.width / y2k.height).toBeCloseTo(213 / 638, 2);
+
+    const alreadyLarge = computePrintStripRenderSize(664, 1992);
+    expect(alreadyLarge.width).toBeGreaterThanOrEqual(580);
+    expect(alreadyLarge.height).toBeGreaterThanOrEqual(1700);
   });
 });

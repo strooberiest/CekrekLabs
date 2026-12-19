@@ -410,6 +410,8 @@ export async function prepareFrameComposer(
     if (!ctx) {
       throw new Error('2D Canvas context unavailable for compositing.');
     }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     if (backgroundFill) {
       ctx.fillStyle = backgroundFill;
@@ -442,6 +444,10 @@ export async function prepareFrameComposer(
       if (slotCtx) {
         if (slotBuffer.width !== sw) slotBuffer.width = sw;
         if (slotBuffer.height !== sh) slotBuffer.height = sh;
+        // Canvas resize resets context state. Restore high-quality scaling before
+        // drawing the full-resolution camera capture into the print-sized slot.
+        slotCtx.imageSmoothingEnabled = true;
+        slotCtx.imageSmoothingQuality = 'high';
         slotCtx.clearRect(0, 0, sw, sh);
 
         // Step 1-2: Draw cover-cropped & mirrored user photo (still OR Live Photo frame) into slot buffer

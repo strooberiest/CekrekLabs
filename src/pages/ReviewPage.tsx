@@ -44,7 +44,10 @@ import {
 } from '../features/frames/manifest';
 import { getFilterById } from '../features/filters/registry';
 import { composeFrameToCanvas } from '../features/export/compositor';
-import { composeDualStrip4RCanvas } from '../features/print/layout4R';
+import {
+  composeDualStrip4RCanvas,
+  computePrintStripRenderSize,
+} from '../features/print/layout4R';
 import { submitSilentPrintJob } from '../features/delivery/boothApi';
 import { stopSessionTimerOnBackend } from '../features/payments/paymentApi';
 import { OVERTIME_PAYMENT_THRESHOLD_SECONDS } from '../features/packages/packages';
@@ -653,11 +656,16 @@ export const ReviewPage: React.FC = () => {
     });
 
     try {
-      // 1) Render original HD photo strip (native frame resolution)
+      // 1) Render directly at the strip's final 4R print dimensions. Some legacy
+      // frame PNGs are only ~200px wide; flattening photos at that size and then
+      // enlarging the result to 4R permanently destroys camera detail.
+      const printStripSize = computePrintStripRenderSize(frame.width, frame.height);
       const stripCanvas = await composeFrameToCanvas({
         ...buildComposeOptions(),
         renderStickers: true,
         previewMaxDimension: undefined,
+        targetWidth: printStripSize.width,
+        targetHeight: printStripSize.height,
         centerAndTrim: false,
       });
 
