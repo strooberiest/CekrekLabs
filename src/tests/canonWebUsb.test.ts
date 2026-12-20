@@ -8,6 +8,8 @@ const join = (...parts: Uint8Array[]) => {
 };
 const event = (type: number, body: Uint8Array) => join(words(8 + body.length, type), body);
 
+const LIVE_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
 /** Behaves like the M10: one reply queue, 512-byte-safe reads, busy until output mode 8 is set. */
 function fakeCanon({ output = 0, focuses = true } = {}) {
   const photo = new Uint8Array(2_500_000).map((_, i) => i % 251);
@@ -19,6 +21,7 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
     vendorId: 0x04a9,
     opened: false,
     released: 0,
+    viewfinderCalls: 0,
     configuration: {
       interfaces: [
         {
@@ -66,10 +69,15 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
         reply(2, op, id, join(...events, words(8, 0)));
         events = [];
       }
+      if (op === 0x9153) {
+        if (++device.viewfinderCalls === 1) code = 0xa102;
+        else reply(2, op, id, join(words(12, 4, 0), words(8 + 4, 1), LIVE_JPEG, words(8, 0)));
+      }
       if (op === 0x9107) reply(2, op, id, photo.subarray(arg(1), arg(1) + arg(2)));
       reply(3, code, id);
     },
     transferIn: async (_: number, length: number) => {
+      await new Promise((resolve) => setTimeout(resolve, 1)); // a real transfer takes time
       const next = replies[0];
       if (next.length > length) replies[0] = next.subarray(length);
       else replies.shift();
@@ -131,6 +139,41 @@ describe('Canon over WebUSB', () => {
     await expect(settle(canon.shootCanon())).rejects.toThrow('MF');
     expect(device.released).toBe(1);
     expect(device.opened).toBe(false);
+  });
+
+  it('streams live view and still takes a photo in between', async () => {
+    const { device, photo } = fakeCanon();
+    const canon = await load(device);
+    const frames: Blob[] = [];
+    const lost = vi.fn();
+    let stop = () => {};
+    await settle(
+      new Promise<void>((resolve) => {
+        stop = canon.streamCanonFrames(async (jpeg) => {
+          if (frames.push(jpeg) === 3) resolve();
+        }, lost);
+      }),
+    );
+    expect(frames[0].size).toBe(LIVE_JPEG.length);
+    const before = frames.length;
+    expect((await settle(canon.shootCanon())).size).toBe(photo.length);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames.length).toBeGreaterThan(before);
+    stop();
+    await settle(canon.releaseCanon());
+    const after = frames.length;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(frames.length).toBe(after);
+    expect(device.opened).toBe(false);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it('reports the live view as lost when the camera is gone', async () => {
+    const canon = await load(null);
+    const lost = await settle(
+      new Promise<Error>((resolve) => canon.streamCanonFrames(async () => {}, resolve)),
+    );
+    expect(lost.message).toContain('belum dihubungkan');
   });
 
   it('fails clearly when no Canon was granted', async () => {

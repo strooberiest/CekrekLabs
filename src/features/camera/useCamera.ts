@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gphotoCapture';
+import { findGrantedCanon } from './canonWebUsb';
+import { getPreviewSource, openCanonPreview } from './canonPreview';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -50,6 +52,7 @@ const REQUESTED_CAMERA_FPS = 30;
 export function useCamera(): UseCameraResult {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const stopCanonPreviewRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
   // Zero-re-render refs for real camera FPS measurement (requestVideoFrameCallback) and canvas reuse
   const rvfcHandleRef = useRef<number | null>(null);
@@ -125,6 +128,8 @@ export function useCamera(): UseCameraResult {
 
   const stopCamera = useCallback(() => {
     stopFpsMonitor();
+    stopCanonPreviewRef.current?.();
+    stopCanonPreviewRef.current = null;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
         track.onended = null;
@@ -223,23 +228,53 @@ export function useCamera(): UseCameraResult {
             audio: false,
           });
 
-        const preferred = await findPreferred();
-        let stream = preferred
-          ? await openPreferred(preferred)
-          : await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
-
-        // Device names stay hidden until the first permission grant: choose again once visible.
-        if (!preferred) {
+        const openWebcam = async (): Promise<MediaStream> => {
+          const preferred = await findPreferred();
+          if (preferred) return openPreferred(preferred);
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: false,
+          });
+          // Device names stay hidden until the first permission grant: choose again once visible.
           const revealed = await findPreferred();
           const openId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
-          if (revealed && revealed.deviceId !== openId) {
-            stream.getTracks().forEach((t) => t.stop());
-            stream = await openPreferred(revealed);
+          if (!revealed || revealed.deviceId === openId) return stream;
+          stream.getTracks().forEach((t) => t.stop());
+          return openPreferred(revealed);
+        };
+        const openCanon = async (): Promise<MediaStream | null> => {
+          if (!(await findGrantedCanon())) return null;
+          try {
+            const preview = await openCanonPreview(() => {
+              if (!mountedRef.current || stopCanonPreviewRef.current !== preview.stop) return;
+              setIsReady(false);
+              setError(id.camera.disconnected);
+            });
+            stopCanonPreviewRef.current?.();
+            stopCanonPreviewRef.current = preview.stop;
+            return preview.stream;
+          } catch (err) {
+            console.warn('[camera] Preview Canon gagal:', err);
+            return null;
+          }
+        };
+
+        // Each source stands in for the other, so the booth keeps running with either one.
+        const canonFirst = !deviceId && !overrideFacing && getPreviewSource() === 'canon';
+        let stream = canonFirst ? await openCanon() : null;
+        if (!stream) {
+          try {
+            stream = await openWebcam();
+          } catch (err) {
+            stream = canonFirst ? null : await openCanon();
+            if (!stream) throw err;
           }
         }
 
         if (!mountedRef.current) {
           stream.getTracks().forEach((t) => t.stop());
+          stopCanonPreviewRef.current?.();
+          stopCanonPreviewRef.current = null;
           return false;
         }
 

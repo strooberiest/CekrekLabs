@@ -39,9 +39,16 @@ const MAX_TRANSFER = 1 << 20;
 const READ_TIMEOUT_MS = 8000;
 const SHOT_TIMEOUT_MS = 9000;
 const KEEP_AWAKE_MS = 15000;
+/** How long the live view may deliver nothing before the camera counts as gone. */
+const PREVIEW_LOST_MS = 15000;
 
 const CONTAINER = { command: 1, data: 2, response: 3 } as const;
-const RC = { ok: 0x2001, busy: 0x2019, sessionAlreadyOpen: 0x201e } as const;
+const RC = {
+  ok: 0x2001,
+  busy: 0x2019,
+  sessionAlreadyOpen: 0x201e,
+  notReady: 0xa102,
+} as const;
 const OP = {
   getDeviceInfo: 0x1001,
   openSession: 0x1002,
@@ -61,6 +68,7 @@ const OP = {
   shutterPress: 0x9128,
   shutterRelease: 0x9129,
   setOlcGroups: 0x913d,
+  getViewfinder: 0x9153,
 } as const;
 const EVENT = {
   objectAdded: 0xc181,
@@ -70,6 +78,10 @@ const EVENT = {
 } as const;
 /** Where the camera sends its picture: 8 puts an EOS M into shooting mode, 0 releases it. */
 const PROP_OUTPUT = 0xd1b0;
+/** Live view on (1) or off (0). */
+const PROP_LIVE_VIEW = 0xd1b1;
+/** Viewfinder blocks that hold a JPEG; the others describe focus and exposure. */
+const VIEWFINDER_JPEG_TYPES = [1, 11];
 const EOS_M_REMOTE_MODE = 0x15;
 const SHUTTER_FULL = 3;
 
@@ -91,6 +103,7 @@ class CanonSession {
   private endpointOut = 0;
   private transactionId = 0;
   private output: number | null = null;
+  private liveView: number | null = null;
 
   constructor(readonly device: UsbCamera) {}
 
@@ -170,7 +183,7 @@ class CanonSession {
       if (type !== CONTAINER.data) throw new Error('Balasan kamera tidak dikenal.');
       const whole = new Uint8Array(Math.max(length, first.length));
       whole.set(first);
-      for (let got = first.length; got < length; ) {
+      for (let got = first.length; got < length;) {
         const want = Math.min(MAX_TRANSFER, Math.ceil((length - got) / 512) * 512);
         const part = await this.read(want);
         whole.set(part.subarray(0, length - got), got);
@@ -192,17 +205,15 @@ class CanonSession {
     const data = await this.expectOk(OP.getEvents);
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const events: CameraEvent[] = [];
-    for (let offset = 0; offset + 8 <= data.length; ) {
+    for (let offset = 0; offset + 8 <= data.length;) {
       const size = view.getUint32(offset, true);
       const type = view.getUint32(offset + 4, true);
       if (size < 8 || type === 0) break;
       const body = new DataView(data.buffer, data.byteOffset + offset + 8, size - 8);
-      if (
-        type === EVENT.propChanged &&
-        body.byteLength >= 8 &&
-        body.getUint32(0, true) === PROP_OUTPUT
-      ) {
-        this.output = body.getUint32(4, true);
+      if (type === EVENT.propChanged && body.byteLength >= 8) {
+        const prop = body.getUint32(0, true);
+        if (prop === PROP_OUTPUT) this.output = body.getUint32(4, true);
+        if (prop === PROP_LIVE_VIEW) this.liveView = body.getUint16(4, true);
       }
       events.push({ type, body });
       offset += size;
@@ -266,6 +277,30 @@ class CanonSession {
     await this.drainEvents();
   }
 
+  /** One live view picture, or null when the camera has none ready yet. */
+  async previewFrame(): Promise<Blob | null> {
+    await this.pollEvents();
+    if (this.liveView === 0) {
+      await this.send(OP.setPropValue, [], [12, PROP_LIVE_VIEW, 1]);
+      this.liveView = 1;
+    }
+    const { code, data } = await this.send(OP.getViewfinder, [0x00200000, 0, 0]);
+    if (code === RC.busy || code === RC.notReady) return null;
+    if (code !== RC.ok) throw new Error(`Live view ditolak kamera (${hex(code)}).`);
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (let offset = 0; offset + 8 <= data.length;) {
+      const size = view.getUint32(offset, true);
+      if (size < 8 || offset + size > data.length) break;
+      if (VIEWFINDER_JPEG_TYPES.includes(view.getUint32(offset + 4, true))) {
+        return new Blob([data.slice(offset + 8, offset + size)], {
+          type: 'image/jpeg',
+        });
+      }
+      offset += size;
+    }
+    return null;
+  }
+
   private async pressShutter() {
     const press = async () => (await this.send(OP.shutterPress, [SHUTTER_FULL, 0])).code;
     let code = await press();
@@ -310,7 +345,7 @@ class CanonSession {
     const objectId = photo.body.getUint32(0, true);
     const size = photo.body.getUint32(photo.type === EVENT.objectAdded ? 20 : 12, true);
     const parts: Uint8Array[] = [];
-    for (let offset = 0; offset < size; ) {
+    for (let offset = 0; offset < size;) {
       const part = await this.expectOk(OP.getPartialObject, [
         objectId,
         offset,
@@ -417,6 +452,63 @@ export function shootCanon(): Promise<Blob> {
   });
 }
 
+const activePreviews = new Set<() => void>();
+
+/**
+ * Sends live view pictures to `onFrame` until the returned function is called. Photos take their
+ * turn in between, so the picture stands still while one is taken. Rides out short failures, such
+ * as a replugged cable, and calls `onLost` once when the camera stays silent.
+ */
+export function streamCanonFrames(
+  onFrame: (jpeg: Blob) => Promise<void>,
+  onLost: (error: Error) => void,
+): () => void {
+  let running = true;
+  const stop = () => {
+    running = false;
+    activePreviews.delete(stop);
+  };
+  activePreviews.add(stop);
+
+  const loop = async () => {
+    let failingSince: number | null = null;
+    let lastError = new Error('Kamera tidak mengirim gambar live view.');
+    while (running) {
+      let pause = 20;
+      try {
+        const jpeg = await enqueue(async () => {
+          if (!running) return null;
+          const current = await ensureSession();
+          try {
+            return await current.previewFrame();
+          } catch (err) {
+            await dropSession();
+            throw err;
+          }
+        });
+        if (!running) return;
+        if (jpeg) {
+          await onFrame(jpeg);
+          failingSince = null;
+          continue;
+        }
+      } catch (err) {
+        if (err instanceof Error) lastError = err;
+        pause = 1000;
+      }
+      failingSince ??= Date.now();
+      if (running && Date.now() - failingSince > PREVIEW_LOST_MS) {
+        stop();
+        onLost(lastError);
+        return;
+      }
+      await sleep(pause);
+    }
+  };
+  void loop();
+  return stop;
+}
+
 /** Gives the camera back, e.g. so another tab can use it. */
 export function releaseCanon(): Promise<void> {
   return enqueue(async () => {
@@ -428,6 +520,7 @@ export function releaseCanon(): Promise<void> {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
+    activePreviews.forEach((stop) => stop());
     if (session) void releaseCanon();
   });
 }

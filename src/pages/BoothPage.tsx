@@ -42,6 +42,7 @@ import { findMemberByIds } from '../features/idols/services/idolManifest';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import { isIdolOverlayActive } from '../features/idols/utils/poseAssignment';
 import { areAllSlotsFilled, useSessionStore } from '../state/session';
+import { PhotoProcessingOverlay } from '../components/PhotoProcessingOverlay';
 import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { playBrickSnap, playCountdownTick, playShutterSound } from '../utils/sound';
 import type { CapturedPhoto } from '../types/frame';
@@ -102,6 +103,7 @@ export const BoothPage: React.FC = () => {
 
   const sessionId = useSessionStore((s) => s.sessionId);
   const selectedFrameId = useSessionStore((s) => s.selectedFrameId);
+  const isTakingPhoto = useSessionStore((s) => s.phase === 'capturing');
   const photos = useSessionStore((s) => s.photos);
   const crops = useSessionStore((s) => s.crops);
   const timerSeconds = useSessionStore((s) => s.timerSeconds);
@@ -1143,6 +1145,10 @@ export const BoothPage: React.FC = () => {
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
+            )}
+
+            {isTakingPhoto && sessionRunning && !paused && capturingSlotIdx !== null && (
+              <PhotoProcessingOverlay shotNumber={capturingSlotIdx + 1} totalShots={totalSlots} />
             )}
 
             {/* Per-Shot Confirmation Overlay: Preview + FOTO ULANG (Red LEGO) / GUNAKAN FOTO (Yellow LEGO) */}

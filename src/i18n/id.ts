@@ -219,6 +219,9 @@ export const id = {
   },
 
   booth: {
+    processingShot: (shot: number, total: number) => `Foto ${shot} dari ${total}`,
+    processingTitle: 'Foto sedang diproses...',
+    processingHint: 'Tunggu sebentar, hasilnya segera muncul.',
     uploadInputAria: 'Unggah foto dari perangkat',
     liveBoothAria: 'Area kamera Photobox',
     liveVideoAria: 'Tampilan kamera langsung',
