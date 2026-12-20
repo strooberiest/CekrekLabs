@@ -1,0 +1,433 @@
+/**
+ * Fires a Canon EOS M camera over USB straight from Chrome/Edge (WebUSB), so the booth works on the
+ * hosted site without a local server. Speaks PTP with the start-up order gphoto2 uses for the M10.
+ *
+ * Windows needs the camera's driver replaced once with WinUSB (Zadig). The permission is granted
+ * once per browser from Admin → Kamera and survives restarts.
+ */
+interface UsbEndpoint {
+  endpointNumber: number;
+  direction: 'in' | 'out';
+  type: string;
+}
+export interface UsbCamera {
+  vendorId: number;
+  productName?: string;
+  opened: boolean;
+  configuration: {
+    interfaces: {
+      interfaceNumber: number;
+      alternates: { interfaceClass: number; endpoints: UsbEndpoint[] }[];
+    }[];
+  } | null;
+  open(): Promise<void>;
+  close(): Promise<void>;
+  selectConfiguration(value: number): Promise<void>;
+  claimInterface(value: number): Promise<void>;
+  clearHalt(direction: 'in' | 'out', endpoint: number): Promise<void>;
+  transferIn(endpoint: number, length: number): Promise<{ status?: string; data?: DataView }>;
+  transferOut(endpoint: number, data: ArrayBuffer): Promise<unknown>;
+}
+interface UsbApi {
+  getDevices(): Promise<UsbCamera[]>;
+  requestDevice(options: { filters: { vendorId: number }[] }): Promise<UsbCamera>;
+}
+
+const CANON_VENDOR_ID = 0x04a9;
+const PTP_INTERFACE_CLASS = 6;
+const MAX_TRANSFER = 1 << 20;
+const READ_TIMEOUT_MS = 8000;
+const SHOT_TIMEOUT_MS = 9000;
+const KEEP_AWAKE_MS = 15000;
+
+const CONTAINER = { command: 1, data: 2, response: 3 } as const;
+const RC = { ok: 0x2001, busy: 0x2019, sessionAlreadyOpen: 0x201e } as const;
+const OP = {
+  getDeviceInfo: 0x1001,
+  openSession: 0x1002,
+  closeSession: 0x1003,
+  getStorageIds: 0x9101,
+  getStorageInfo: 0x9102,
+  getPartialObject: 0x9107,
+  getDeviceInfoEx: 0x9108,
+  setPropValue: 0x9110,
+  setRemoteMode: 0x9114,
+  setEventMode: 0x9115,
+  getEvents: 0x9116,
+  transferComplete: 0x9117,
+  pcCapacity: 0x911a,
+  keepDeviceOn: 0x911d,
+  requestPropValue: 0x9127,
+  shutterPress: 0x9128,
+  shutterRelease: 0x9129,
+  setOlcGroups: 0x913d,
+} as const;
+const EVENT = {
+  objectAdded: 0xc181,
+  objectTransfer: 0xc186,
+  propChanged: 0xc189,
+  shutterState: 0xc1a5,
+} as const;
+/** Where the camera sends its picture: 8 puts an EOS M into shooting mode, 0 releases it. */
+const PROP_OUTPUT = 0xd1b0;
+const EOS_M_REMOTE_MODE = 0x15;
+const SHUTTER_FULL = 3;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const hex = (n: number) => `0x${n.toString(16)}`;
+
+function usbApi(): UsbApi | null {
+  if (typeof navigator === 'undefined') return null;
+  return (navigator as unknown as { usb?: UsbApi }).usb ?? null;
+}
+
+interface CameraEvent {
+  type: number;
+  body: DataView;
+}
+
+class CanonSession {
+  private endpointIn = 0;
+  private endpointOut = 0;
+  private transactionId = 0;
+  private output: number | null = null;
+
+  constructor(readonly device: UsbCamera) {}
+
+  async open() {
+    const { device } = this;
+    if (device.opened) await device.close();
+    await device.open();
+    if (!device.configuration) await device.selectConfiguration(1);
+    const iface = device.configuration?.interfaces.find(
+      (i) => i.alternates[0]?.interfaceClass === PTP_INTERFACE_CLASS,
+    );
+    const bulk = iface?.alternates[0].endpoints.filter((e) => e.type === 'bulk');
+    const input = bulk?.find((e) => e.direction === 'in');
+    const output = bulk?.find((e) => e.direction === 'out');
+    if (!iface || !input || !output) throw new Error('Perangkat USB ini bukan kamera PTP.');
+    await device.claimInterface(iface.interfaceNumber);
+    this.endpointIn = input.endpointNumber;
+    this.endpointOut = output.endpointNumber;
+    await device.clearHalt('in', this.endpointIn).catch(() => {});
+    await device.clearHalt('out', this.endpointOut).catch(() => {});
+
+    const { code } = await this.send(OP.openSession, [1]);
+    if (code !== RC.ok && code !== RC.sessionAlreadyOpen) {
+      throw new Error(`Sesi kamera ditolak (${hex(code)}).`);
+    }
+    await this.enterShootingMode();
+  }
+
+  private async read(length: number): Promise<Uint8Array> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Kamera tidak merespons.')), READ_TIMEOUT_MS);
+      });
+      const result = await Promise.race([
+        this.device.transferIn(this.endpointIn, length),
+        timeout,
+      ]).finally(() => clearTimeout(timer));
+      if (result.status !== 'ok') throw new Error(`Transfer USB gagal (${result.status}).`);
+      const { data } = result;
+      if (data?.byteLength) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    throw new Error('Kamera mengirim data kosong.');
+  }
+
+  private container(type: number, code: number, id: number, payload: Uint8Array): ArrayBuffer {
+    const buffer = new ArrayBuffer(12 + payload.length);
+    const view = new DataView(buffer);
+    view.setUint32(0, buffer.byteLength, true);
+    view.setUint16(4, type, true);
+    view.setUint16(6, code, true);
+    view.setUint32(8, id, true);
+    new Uint8Array(buffer).set(payload, 12);
+    return buffer;
+  }
+
+  private async send(op: number, params: number[] = [], dataOut?: number[]) {
+    const id = op === OP.openSession ? 0 : ++this.transactionId;
+    const words = (values: number[]) => new Uint8Array(new Uint32Array(values).buffer);
+    await this.device.transferOut(
+      this.endpointOut,
+      this.container(CONTAINER.command, op, id, words(params)),
+    );
+    if (dataOut) {
+      await this.device.transferOut(
+        this.endpointOut,
+        this.container(CONTAINER.data, op, id, words(dataOut)),
+      );
+    }
+    let data = new Uint8Array(0);
+    for (;;) {
+      const first = await this.read(MAX_TRANSFER);
+      const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
+      const length = view.getUint32(0, true);
+      const type = view.getUint16(4, true);
+      if (type === CONTAINER.response) return { code: view.getUint16(6, true), data };
+      if (type !== CONTAINER.data) throw new Error('Balasan kamera tidak dikenal.');
+      const whole = new Uint8Array(Math.max(length, first.length));
+      whole.set(first);
+      for (let got = first.length; got < length; ) {
+        const want = Math.min(MAX_TRANSFER, Math.ceil((length - got) / 512) * 512);
+        const part = await this.read(want);
+        whole.set(part.subarray(0, length - got), got);
+        got += part.length;
+      }
+      data = whole.slice(12, length);
+    }
+  }
+
+  private async expectOk(op: number, params: number[] = [], dataOut?: number[]) {
+    const result = await this.send(op, params, dataOut);
+    if (result.code !== RC.ok) {
+      throw new Error(`Perintah kamera ${hex(op)} ditolak (${hex(result.code)}).`);
+    }
+    return result.data;
+  }
+
+  private async pollEvents(): Promise<CameraEvent[]> {
+    const data = await this.expectOk(OP.getEvents);
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const events: CameraEvent[] = [];
+    for (let offset = 0; offset + 8 <= data.length; ) {
+      const size = view.getUint32(offset, true);
+      const type = view.getUint32(offset + 4, true);
+      if (size < 8 || type === 0) break;
+      const body = new DataView(data.buffer, data.byteOffset + offset + 8, size - 8);
+      if (
+        type === EVENT.propChanged &&
+        body.byteLength >= 8 &&
+        body.getUint32(0, true) === PROP_OUTPUT
+      ) {
+        this.output = body.getUint32(4, true);
+      }
+      events.push({ type, body });
+      offset += size;
+    }
+    return events;
+  }
+
+  private async drainEvents() {
+    while ((await this.pollEvents()).length > 0);
+  }
+
+  private setOutput(value: number) {
+    return this.expectOk(OP.setPropValue, [], [12, PROP_OUTPUT, value]);
+  }
+
+  private async enterShootingMode() {
+    await this.expectOk(OP.setRemoteMode, [EOS_M_REMOTE_MODE]);
+    await this.expectOk(OP.setEventMode, [1]);
+    await this.send(OP.setOlcGroups, [0x1fff]);
+    await this.drainEvents();
+    for (const prop of [0xd115, 0xd1d0, 0xd1d1, 0xd1af]) {
+      await this.send(OP.requestPropValue, [prop]);
+    }
+    await this.send(OP.getDeviceInfoEx);
+    for (let i = 0; i < 10 && this.output === null; i++) {
+      await sleep(50);
+      await this.drainEvents();
+    }
+    await this.send(OP.pcCapacity, [0x0fffffff, 0x1000, 1]);
+    await this.send(OP.getDeviceInfo);
+    const storages = (await this.send(OP.getStorageIds)).data;
+    if (storages.length >= 8) {
+      const first = new DataView(storages.buffer, storages.byteOffset).getUint32(4, true);
+      await this.send(OP.getStorageInfo, [first]);
+    }
+    await this.drainEvents();
+    await this.expectOk(OP.setEventMode, [2]);
+    // A session that was not closed cleanly leaves 8 set, and setting it twice is refused.
+    if (this.output === 8) {
+      await this.setOutput(0).catch(() => {});
+      await sleep(500);
+      await this.drainEvents();
+    }
+    await this.setOutput(8);
+    await sleep(1500);
+    await this.drainEvents();
+    await this.keepAwake();
+  }
+
+  private async leaveShootingMode() {
+    await this.setOutput(0).catch(() => {});
+    await this.drainEvents();
+    await this.send(OP.setRemoteMode, [0]);
+    await this.send(OP.setRemoteMode, [1]);
+    await this.send(OP.setEventMode, [0]);
+    this.output = null;
+  }
+
+  async keepAwake() {
+    await this.send(OP.keepDeviceOn);
+    await this.drainEvents();
+  }
+
+  private async pressShutter() {
+    const press = async () => (await this.send(OP.shutterPress, [SHUTTER_FULL, 0])).code;
+    let code = await press();
+    for (let i = 0; i < 10 && code === RC.busy; i++) {
+      await sleep(300);
+      await this.drainEvents();
+      code = await press();
+    }
+    if (code === RC.busy) {
+      await this.leaveShootingMode();
+      await sleep(500);
+      await this.enterShootingMode();
+      code = await press();
+    }
+    if (code !== RC.ok) throw new Error(`Shutter ditolak kamera (${hex(code)}).`);
+  }
+
+  async shoot(): Promise<Blob> {
+    await this.drainEvents();
+    await this.pressShutter();
+    const start = Date.now();
+    let photo: CameraEvent | undefined;
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      await this.send(OP.shutterRelease, [SHUTTER_FULL]);
+    };
+    try {
+      while (!photo && Date.now() - start < SHOT_TIMEOUT_MS) {
+        const events = await this.pollEvents();
+        photo = events.find((e) => e.type === EVENT.objectAdded || e.type === EVENT.objectTransfer);
+        const reported = events.some((e) => e.type === EVENT.shutterState);
+        if (photo || reported || Date.now() - start > 2000) await release();
+        if (!photo) await sleep(30);
+      }
+    } finally {
+      await release();
+    }
+    if (!photo) throw new Error('Kamera tidak mengambil foto. Pakai fokus manual (MF).');
+
+    const objectId = photo.body.getUint32(0, true);
+    const size = photo.body.getUint32(photo.type === EVENT.objectAdded ? 20 : 12, true);
+    const parts: Uint8Array[] = [];
+    for (let offset = 0; offset < size; ) {
+      const part = await this.expectOk(OP.getPartialObject, [
+        objectId,
+        offset,
+        Math.min(MAX_TRANSFER, size - offset),
+      ]);
+      if (part.length === 0) throw new Error('Unduhan foto terputus.');
+      parts.push(part);
+      offset += part.length;
+    }
+    await this.send(OP.transferComplete, [objectId]);
+    return new Blob(parts, { type: 'image/jpeg' });
+  }
+
+  async close() {
+    try {
+      await this.leaveShootingMode();
+      await this.send(OP.closeSession);
+    } finally {
+      await this.device.close();
+    }
+  }
+}
+
+let session: CanonSession | null = null;
+let queue: Promise<unknown> = Promise.resolve();
+let keepAwakeTimer: ReturnType<typeof setInterval> | null = null;
+
+/** The camera handles one exchange at a time, so every use of the session waits for the previous. */
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task);
+  queue = run.catch(() => {});
+  return run;
+}
+
+function forgetSession() {
+  session = null;
+  if (keepAwakeTimer !== null) clearInterval(keepAwakeTimer);
+  keepAwakeTimer = null;
+}
+
+async function dropSession() {
+  const current = session;
+  forgetSession();
+  await current?.device.close().catch(() => {});
+}
+
+async function ensureSession(): Promise<CanonSession> {
+  if (session?.device.opened) return session;
+  const device = await findGrantedCanon();
+  if (!device) throw new Error('Canon belum dihubungkan ke browser ini.');
+  const next = new CanonSession(device);
+  session = next;
+  try {
+    await next.open();
+  } catch (err) {
+    await dropSession();
+    throw err;
+  }
+  keepAwakeTimer = setInterval(() => {
+    void enqueue(async () => {
+      if (session === next) await next.keepAwake().catch(dropSession);
+    });
+  }, KEEP_AWAKE_MS);
+  return next;
+}
+
+export function isWebUsbSupported(): boolean {
+  return usbApi() !== null;
+}
+
+/** The connected Canon this browser may already use, without asking. */
+export async function findGrantedCanon(): Promise<UsbCamera | null> {
+  try {
+    const devices = (await usbApi()?.getDevices()) ?? [];
+    return devices.find((d) => d.vendorId === CANON_VENDOR_ID) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the browser's device picker. Must run from a click. */
+export async function requestCanon(): Promise<UsbCamera> {
+  const usb = usbApi();
+  if (!usb) throw new Error('Browser ini tidak mendukung USB. Pakai Google Chrome di laptop.');
+  return usb.requestDevice({ filters: [{ vendorId: CANON_VENDOR_ID }] });
+}
+
+/** Opens the camera session ahead of the first shot, which takes about three seconds. */
+export function warmUpCanon(): Promise<void> {
+  return enqueue(async () => {
+    await ensureSession();
+  });
+}
+
+export function shootCanon(): Promise<Blob> {
+  return enqueue(async () => {
+    const current = await ensureSession();
+    try {
+      return await current.shoot();
+    } catch (err) {
+      await dropSession(); // start the next shot from a clean session
+      throw err;
+    }
+  });
+}
+
+/** Gives the camera back, e.g. so another tab can use it. */
+export function releaseCanon(): Promise<void> {
+  return enqueue(async () => {
+    const current = session;
+    forgetSession();
+    await current?.close().catch(() => {});
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (session) void releaseCanon();
+  });
+}

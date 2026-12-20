@@ -23,6 +23,14 @@ import {
 } from '../features/frames/manifest';
 import { useCamera } from '../features/camera/useCamera';
 import {
+  captureFullResFromGphoto,
+  fetchGphotoCameraStatus,
+  NO_USB_CAMERA,
+  isGphotoVideoDevice,
+  type GphotoCameraStatus,
+} from '../features/camera/gphotoCapture';
+import { findGrantedCanon, warmUpCanon } from '../features/camera/canonWebUsb';
+import {
   extractSlotSegmentFromRecording,
   useLivePhotoRecorder,
 } from '../features/livePhoto/useLivePhotoRecorder';
@@ -170,6 +178,24 @@ export const BoothPage: React.FC = () => {
 
   const [sessionRunning, setSessionRunning] = useState(false);
   const [paused, setPaused] = useState(false);
+  const gphotoStatusRef = useRef<GphotoCameraStatus>(NO_USB_CAMERA);
+
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test') return;
+    let cancelled = false;
+    // Open the camera session now: it takes seconds the first countdown does not have.
+    void findGrantedCanon().then((canon) => {
+      if (canon && !cancelled) warmUpCanon().catch(() => {});
+    });
+    void fetchGphotoCameraStatus().then((status) => {
+      if (!cancelled) {
+        gphotoStatusRef.current = status;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isReady, cameraSettings?.deviceId]);
   const [flashActive, setFlashActive] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [idolPanelOpen, setIdolPanelOpen] = useState(false);
@@ -182,6 +208,9 @@ export const BoothPage: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const betweenTimerRef = useRef<number | null>(null);
   const capturingLockRef = useRef(false);
+  const shutterLeadTimerRef = useRef<number | null>(null);
+  /** Photo requested from the USB camera for the current countdown (null: none in flight). */
+  const cameraShotRef = useRef<Promise<CapturedPhoto | null> | null>(null);
   const liveRecordingActiveRef = useRef(false);
   const startCountdownRef = useRef<(slotIndex: number) => void>(() => undefined);
 
@@ -275,6 +304,15 @@ export const BoothPage: React.FC = () => {
     if (betweenTimerRef.current !== null) {
       window.clearTimeout(betweenTimerRef.current);
       betweenTimerRef.current = null;
+    }
+    if (shutterLeadTimerRef.current !== null) {
+      window.clearTimeout(shutterLeadTimerRef.current);
+      shutterLeadTimerRef.current = null;
+    }
+    // A camera photo already on its way belongs to the countdown being dropped: ignore it.
+    if (cameraShotRef.current) {
+      cameraShotRef.current = null;
+      capturingLockRef.current = false;
     }
   }, []);
 
@@ -410,78 +448,119 @@ export const BoothPage: React.FC = () => {
     recording: Awaited<ReturnType<typeof finishSessionRecording>>;
   } | null>(null);
 
+  const getDisplayAspect = useCallback(
+    (slotIndex: number) => {
+      const stageRect = cameraStageRef.current?.getBoundingClientRect();
+      if (stageRect && stageRect.width > 0 && stageRect.height > 0) {
+        return stageRect.width / stageRect.height;
+      }
+      const slotSpec = frame?.slots[slotIndex];
+      return slotSpec ? getSlotAspectRatio(slotSpec) : slotAspect;
+    },
+    [frame, slotAspect],
+  );
+
+  // The USB camera takes the photo whenever it is connected, whichever camera shows the preview.
+  const usesUsbCamera = useCallback(() => {
+    if (import.meta.env.MODE === 'test') return false;
+    const activeTrackLabel =
+      streamRef?.current?.getVideoTracks?.()?.[0]?.label ??
+      devices?.find((d) => d.deviceId === cameraSettings?.deviceId)?.label;
+    return (
+      gphotoStatusRef.current.available ||
+      isGphotoVideoDevice(activeTrackLabel, gphotoStatusRef.current.model)
+    );
+  }, [cameraSettings?.deviceId, devices, streamRef]);
+
   const performSingleCapture = useCallback(
     (slotIndex: number) => {
       if (!frame || capturingLockRef.current) return;
       capturingLockRef.current = true;
       setPhase('capturing');
 
-      const slotSpec = frame.slots[slotIndex];
-      const fallbackAspect = slotSpec ? getSlotAspectRatio(slotSpec) : slotAspect;
-      const stageRect = cameraStageRef.current?.getBoundingClientRect();
-      const displayAspect =
-        stageRect && stageRect.width > 0 && stageRect.height > 0
-          ? stageRect.width / stageRect.height
-          : fallbackAspect;
+      const displayAspect = getDisplayAspect(slotIndex);
 
-      const shot = capturePhoto(mirror, displayAspect);
-      if (!shot) {
-        stopLiveRecorder();
-        liveRecordingActiveRef.current = false;
-        capturingLockRef.current = false;
-        setSessionRunning(false);
-        setCapturingSlotIdx(null);
+      const finalizeCapture = (shot: CapturedPhoto | null, alreadyTriggeredFeedback: boolean) => {
+        if (!shot) {
+          stopLiveRecorder();
+          liveRecordingActiveRef.current = false;
+          capturingLockRef.current = false;
+          setSessionRunning(false);
+          setCapturingSlotIdx(null);
+          return;
+        }
+
+        if (!alreadyTriggeredFeedback) {
+          triggerFlash();
+          playShutterSound(soundEnabled);
+        }
+
+        if (liveRecordingActiveRef.current) {
+          markShotTimestamp(slotIndex, shot.capturedAt);
+        }
+
+        // Immediately preserve every original capture in captureHistory (even if rejected/retaken!)
+        const captureId = recordCapture(slotIndex, shot, 'rejected');
+        setCountdownValue(null);
+
+        const slotIdolSnapshot = frameSupportsIdol
+          ? (useIdolStore.getState().slotOverlays[slotIndex] ?? null)
+          : null;
+
+        const showConfirmation = () => {
+          setSessionRunning(false);
+          setCapturingSlotIdx(null);
+          capturingLockRef.current = false;
+          setPhase('ready');
+          setPendingCapture({ slotIndex, captureId, photo: shot });
+        };
+
+        if (liveRecordingActiveRef.current) {
+          void finishSessionRecording(850)
+            .then((slotRec) => {
+              liveRecordingActiveRef.current = false;
+              const clip = slotRec
+                ? extractSlotSegmentFromRecording({
+                    recording: slotRec,
+                    slotId: slotIndex,
+                    photoId: shot.id,
+                    mirrored: shot.mirrored,
+                    idolConfig: slotIdolSnapshot,
+                  })
+                : null;
+              pendingLiveClipRef.current = { slotIndex, clip, recording: slotRec };
+              showConfirmation();
+            })
+            .catch(() => {
+              liveRecordingActiveRef.current = false;
+              pendingLiveClipRef.current = null;
+              showConfirmation();
+            });
+        } else {
+          pendingLiveClipRef.current = null;
+          showConfirmation();
+        }
+      };
+
+      if (usesUsbCamera()) {
+        const shutterAt = Date.now();
+        const cameraShot =
+          cameraShotRef.current ?? captureFullResFromGphoto(mirror, displayAspect);
+        cameraShotRef.current = cameraShot;
+        setCountdownValue(null);
+        triggerFlash();
+        playShutterSound(soundEnabled);
+        const finish = (fullShot: CapturedPhoto | null) => {
+          if (cameraShotRef.current !== cameraShot) return; // paused or cancelled meanwhile
+          cameraShotRef.current = null;
+          const shot = fullShot ?? capturePhoto(mirror, displayAspect);
+          finalizeCapture(shot && { ...shot, capturedAt: shutterAt }, true);
+        };
+        void cameraShot.then(finish, () => finish(null));
         return;
       }
 
-      triggerFlash();
-      playShutterSound(soundEnabled);
-
-      if (liveRecordingActiveRef.current) {
-        markShotTimestamp(slotIndex, shot.capturedAt);
-      }
-
-      // Immediately preserve every original capture in captureHistory (even if rejected/retaken!)
-      const captureId = recordCapture(slotIndex, shot, 'rejected');
-      setCountdownValue(null);
-
-      const slotIdolSnapshot = frameSupportsIdol
-        ? (useIdolStore.getState().slotOverlays[slotIndex] ?? null)
-        : null;
-
-      const showConfirmation = () => {
-        setSessionRunning(false);
-        setCapturingSlotIdx(null);
-        capturingLockRef.current = false;
-        setPhase('ready');
-        setPendingCapture({ slotIndex, captureId, photo: shot });
-      };
-
-      if (liveRecordingActiveRef.current) {
-        void finishSessionRecording(850)
-          .then((slotRec) => {
-            liveRecordingActiveRef.current = false;
-            const clip = slotRec
-              ? extractSlotSegmentFromRecording({
-                  recording: slotRec,
-                  slotId: slotIndex,
-                  photoId: shot.id,
-                  mirrored: shot.mirrored,
-                  idolConfig: slotIdolSnapshot,
-                })
-              : null;
-            pendingLiveClipRef.current = { slotIndex, clip, recording: slotRec };
-            showConfirmation();
-          })
-          .catch(() => {
-            liveRecordingActiveRef.current = false;
-            pendingLiveClipRef.current = null;
-            showConfirmation();
-          });
-      } else {
-        pendingLiveClipRef.current = null;
-        showConfirmation();
-      }
+      finalizeCapture(capturePhoto(mirror, displayAspect), false);
     },
     [
       capturePhoto,
@@ -493,10 +572,11 @@ export const BoothPage: React.FC = () => {
       recordCapture,
       setCountdownValue,
       setPhase,
-      slotAspect,
+      getDisplayAspect,
       soundEnabled,
       stopLiveRecorder,
       triggerFlash,
+      usesUsbCamera,
     ],
   );
 
@@ -511,9 +591,25 @@ export const BoothPage: React.FC = () => {
       setPaused(false);
       setPhase('countdown');
 
+      if (import.meta.env.MODE !== 'test') {
+        void fetchGphotoCameraStatus().then((st) => {
+          gphotoStatusRef.current = st;
+        });
+      }
+
       let remaining: number = timerSeconds;
       setCountdownValue(remaining);
       playCountdownTick(soundEnabled, remaining === 1);
+
+      // Ask the USB camera early: its flash fires `shutterLeadMs` after the request.
+      shutterLeadTimerRef.current = window.setTimeout(
+        () => {
+          shutterLeadTimerRef.current = null;
+          if (!usesUsbCamera()) return;
+          cameraShotRef.current = captureFullResFromGphoto(mirror, getDisplayAspect(slotIndex));
+        },
+        Math.max(0, timerSeconds * 1000 - gphotoStatusRef.current.shutterLeadMs),
+      );
 
       timerRef.current = window.setInterval(() => {
         remaining -= 1;
@@ -521,7 +617,8 @@ export const BoothPage: React.FC = () => {
           setCountdownValue(remaining);
           playCountdownTick(soundEnabled, remaining === 1);
         } else {
-          clearTimers();
+          if (timerRef.current !== null) window.clearInterval(timerRef.current);
+          timerRef.current = null;
           performSingleCapture(slotIndex);
         }
       }, 1000);
@@ -529,11 +626,14 @@ export const BoothPage: React.FC = () => {
     [
       clearTimers,
       frame,
+      getDisplayAspect,
+      mirror,
       performSingleCapture,
       setCountdownValue,
       setPhase,
       soundEnabled,
       timerSeconds,
+      usesUsbCamera,
       videoRef,
     ],
   );

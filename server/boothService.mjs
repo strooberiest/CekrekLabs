@@ -42,6 +42,7 @@ import {
   verifyAndBindPaidOrderForBoothSession,
 } from './paymentService.mjs';
 import { handleAdminApiRequest, hydrateSettingsEnvFromDb } from './adminApi.mjs';
+import { handleCameraApiRequest } from './cameraService.mjs';
 
 void hydrateSettingsEnvFromDb();
 
@@ -569,6 +570,10 @@ export async function handleBoothApiRequest(req, res) {
 
   if (!pathname.startsWith('/api/booth')) {
     return false;
+  }
+
+  if (pathname.startsWith('/api/booth/camera/')) {
+    return handleCameraApiRequest(req, res, pathname);
   }
 
   try {

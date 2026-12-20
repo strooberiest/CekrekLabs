@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gphotoCapture';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -42,8 +43,8 @@ export interface UseCameraResult {
   capturePhoto: (mirrored: boolean, cropAspect?: number) => CapturedPhoto | null;
 }
 
-const REQUESTED_CAMERA_WIDTH = 1280;
-const REQUESTED_CAMERA_HEIGHT = 720;
+const REQUESTED_CAMERA_WIDTH = 1920;
+const REQUESTED_CAMERA_HEIGHT = 1080;
 const REQUESTED_CAMERA_FPS = 30;
 
 export function useCamera(): UseCameraResult {
@@ -183,20 +184,59 @@ export function useCamera(): UseCameraResult {
             deviceId: { exact: deviceId },
             width: { ideal: REQUESTED_CAMERA_WIDTH },
             height: { ideal: REQUESTED_CAMERA_HEIGHT },
-            frameRate: { ideal: REQUESTED_CAMERA_FPS, max: REQUESTED_CAMERA_FPS },
+            frameRate: { ideal: REQUESTED_CAMERA_FPS },
           }
         : {
             facingMode: { ideal: targetFacing },
             width: { ideal: REQUESTED_CAMERA_WIDTH },
             height: { ideal: REQUESTED_CAMERA_HEIGHT },
-            frameRate: { ideal: REQUESTED_CAMERA_FPS, max: REQUESTED_CAMERA_FPS },
+            frameRate: { ideal: REQUESTED_CAMERA_FPS },
           };
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: false,
-        });
+        // On initial auto-open (no explicit device or facing) choose the best preview camera.
+        const findPreferred = async (): Promise<MediaDeviceInfo | undefined> => {
+          if (deviceId || overrideFacing || !navigator.mediaDevices?.enumerateDevices) {
+            return undefined;
+          }
+          try {
+            const usbCamera =
+              import.meta.env.MODE === 'test'
+                ? NO_USB_CAMERA
+                : await fetchGphotoCameraStatus();
+            return pickPreviewDevice(
+              await navigator.mediaDevices.enumerateDevices(),
+              usbCamera.available ? usbCamera.model : null,
+            );
+          } catch {
+            return undefined;
+          }
+        };
+        const openPreferred = (device: MediaDeviceInfo) =>
+          navigator.mediaDevices.getUserMedia({
+            video: {
+              deviceId: { exact: device.deviceId },
+              width: { ideal: REQUESTED_CAMERA_WIDTH },
+              height: { ideal: REQUESTED_CAMERA_HEIGHT },
+              frameRate: { ideal: REQUESTED_CAMERA_FPS },
+            },
+            audio: false,
+          });
+
+        const preferred = await findPreferred();
+        let stream = preferred
+          ? await openPreferred(preferred)
+          : await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+
+        // Device names stay hidden until the first permission grant: choose again once visible.
+        if (!preferred) {
+          const revealed = await findPreferred();
+          const openId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+          if (revealed && revealed.deviceId !== openId) {
+            stream.getTracks().forEach((t) => t.stop());
+            stream = await openPreferred(revealed);
+          }
+        }
 
         if (!mountedRef.current) {
           stream.getTracks().forEach((t) => t.stop());

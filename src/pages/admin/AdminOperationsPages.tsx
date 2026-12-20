@@ -22,6 +22,7 @@ import {
   type AdminRole,
   type AdminUser,
 } from '../../features/admin/adminApi';
+import { CanonUsbPanel } from './CanonUsbPanel';
 
 /* ======================== 1. GALLERIES PAGE ======================== */
 function resolveGalleryShareUrl(item: AdminGalleryItem): string | null {
@@ -359,15 +360,19 @@ export const AdminCameraPage: React.FC = () => {
   } | null>(null);
   const [previewOn, setPreviewOn] = useState(false);
   const [testShotUrl, setTestShotUrl] = useState<string | null>(null);
+  const [configUnavailable, setConfigUnavailable] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
-    void adminApi.getCamera().then((res) => {
-      setConfig(res.cameraConfig);
-      setHardware(res.hardware);
-    });
+    adminApi
+      .getCamera()
+      .then((res) => {
+        setConfig(res.cameraConfig);
+        setHardware(res.hardware);
+      })
+      .catch(() => setConfigUnavailable(true));
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
@@ -413,7 +418,19 @@ export const AdminCameraPage: React.FC = () => {
     setTestShotUrl(canvas.toDataURL('image/jpeg', 0.94));
   };
 
-  if (!config) return <p className="text-xs text-slate-500">Memuat pengaturan kamera...</p>;
+  if (!config) {
+    return (
+      <div className="space-y-5">
+        <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Kamera</h1>
+        <CanonUsbPanel />
+        <p className="text-xs text-slate-500">
+          {configUnavailable
+            ? 'Pengaturan webcam hanya tersedia di layanan booth lokal.'
+            : 'Memuat pengaturan kamera...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -423,6 +440,8 @@ export const AdminCameraPage: React.FC = () => {
           Kontrol kamera lokal terautentikasi · Webcam internal/eksternal & deteksi perangkat
         </p>
       </div>
+
+      <CanonUsbPanel />
 
       {savedMsg && <div className="bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">{savedMsg}</div>}
 
