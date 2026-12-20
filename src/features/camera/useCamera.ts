@@ -259,14 +259,16 @@ export function useCamera(): UseCameraResult {
           }
         };
 
-        // Each source stands in for the other, so the booth keeps running with either one.
+        // The chosen source is used whenever it exists. The Canon only replaces a missing webcam:
+        // a webcam that is busy or blocked is reported, so it can be fixed.
         const canonFirst = !deviceId && !overrideFacing && getPreviewSource() === 'canon';
         let stream = canonFirst ? await openCanon() : null;
         if (!stream) {
           try {
             stream = await openWebcam();
           } catch (err) {
-            stream = canonFirst ? null : await openCanon();
+            const noWebcam = (err as DOMException)?.name === 'NotFoundError';
+            stream = noWebcam && !canonFirst ? await openCanon() : null;
             if (!stream) throw err;
           }
         }

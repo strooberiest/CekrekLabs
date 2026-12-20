@@ -36,11 +36,17 @@ interface UsbApi {
 const CANON_VENDOR_ID = 0x04a9;
 const PTP_INTERFACE_CLASS = 6;
 const MAX_TRANSFER = 1 << 20;
-const READ_TIMEOUT_MS = 8000;
+const MAX_LEFTOVERS = 16;
+const USB_TIMEOUT_MS = 8000;
+const CLOSE_TIMEOUT_MS = 2000;
+/** Live view reports events nonstop, so emptying the list must end even when it never is empty. */
+const DRAIN_LIMIT_MS = 600;
 const SHOT_TIMEOUT_MS = 9000;
 const KEEP_AWAKE_MS = 15000;
 /** How long the live view may deliver nothing before the camera counts as gone. */
-const PREVIEW_LOST_MS = 15000;
+const PREVIEW_LOST_MS = 20000;
+/** A live view without pictures for this long needs a fresh session. */
+const PREVIEW_STALL_MS = 4000;
 
 const CONTAINER = { command: 1, data: 2, response: 3 } as const;
 const RC = {
@@ -88,6 +94,15 @@ const SHUTTER_FULL = 3;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const hex = (n: number) => `0x${n.toString(16)}`;
 
+/** USB calls can hang forever on a confused camera; nothing may wait for them without a limit. */
+function withTimeout<T>(call: Promise<T>, ms = USB_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Kamera tidak merespons.')), ms);
+  });
+  return Promise.race([call, timeout]).finally(() => clearTimeout(timer));
+}
+
 function usbApi(): UsbApi | null {
   if (typeof navigator === 'undefined') return null;
   return (navigator as unknown as { usb?: UsbApi }).usb ?? null;
@@ -109,9 +124,9 @@ class CanonSession {
 
   async open() {
     const { device } = this;
-    if (device.opened) await device.close();
-    await device.open();
-    if (!device.configuration) await device.selectConfiguration(1);
+    if (device.opened) await withTimeout(device.close(), CLOSE_TIMEOUT_MS);
+    await withTimeout(device.open());
+    if (!device.configuration) await withTimeout(device.selectConfiguration(1));
     const iface = device.configuration?.interfaces.find(
       (i) => i.alternates[0]?.interfaceClass === PTP_INTERFACE_CLASS,
     );
@@ -119,11 +134,13 @@ class CanonSession {
     const input = bulk?.find((e) => e.direction === 'in');
     const output = bulk?.find((e) => e.direction === 'out');
     if (!iface || !input || !output) throw new Error('Perangkat USB ini bukan kamera PTP.');
-    await device.claimInterface(iface.interfaceNumber);
+    await withTimeout(device.claimInterface(iface.interfaceNumber)).catch(() => {
+      throw new Error('Kamera sedang dipakai tab atau aplikasi lain. Tutup dulu, lalu coba lagi.');
+    });
     this.endpointIn = input.endpointNumber;
     this.endpointOut = output.endpointNumber;
-    await device.clearHalt('in', this.endpointIn).catch(() => {});
-    await device.clearHalt('out', this.endpointOut).catch(() => {});
+    await withTimeout(device.clearHalt('in', this.endpointIn)).catch(() => {});
+    await withTimeout(device.clearHalt('out', this.endpointOut)).catch(() => {});
 
     const { code } = await this.send(OP.openSession, [1]);
     if (code !== RC.ok && code !== RC.sessionAlreadyOpen) {
@@ -134,14 +151,7 @@ class CanonSession {
 
   private async read(length: number): Promise<Uint8Array> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Kamera tidak merespons.')), READ_TIMEOUT_MS);
-      });
-      const result = await Promise.race([
-        this.device.transferIn(this.endpointIn, length),
-        timeout,
-      ]).finally(() => clearTimeout(timer));
+      const result = await withTimeout(this.device.transferIn(this.endpointIn, length));
       if (result.status !== 'ok') throw new Error(`Transfer USB gagal (${result.status}).`);
       const { data } = result;
       if (data?.byteLength) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -160,27 +170,34 @@ class CanonSession {
     return buffer;
   }
 
+  private write(data: ArrayBuffer) {
+    return withTimeout(this.device.transferOut(this.endpointOut, data));
+  }
+
   private async send(op: number, params: number[] = [], dataOut?: number[]) {
     const id = op === OP.openSession ? 0 : ++this.transactionId;
     const words = (values: number[]) => new Uint8Array(new Uint32Array(values).buffer);
-    await this.device.transferOut(
-      this.endpointOut,
-      this.container(CONTAINER.command, op, id, words(params)),
-    );
+    await this.write(this.container(CONTAINER.command, op, id, words(params)));
     if (dataOut) {
-      await this.device.transferOut(
-        this.endpointOut,
-        this.container(CONTAINER.data, op, id, words(dataOut)),
-      );
+      await this.write(this.container(CONTAINER.data, op, id, words(dataOut)));
     }
     let data = new Uint8Array(0);
+    let skipped = 0;
     for (;;) {
       const first = await this.read(MAX_TRANSFER);
+      if (first.length < 12) continue;
       const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
       const length = view.getUint32(0, true);
       const type = view.getUint16(4, true);
-      if (type === CONTAINER.response) return { code: view.getUint16(6, true), data };
-      if (type !== CONTAINER.data) throw new Error('Balasan kamera tidak dikenal.');
+      const code = view.getUint16(6, true);
+      // Skip what an earlier page left in the pipe when it closed in the middle of a transfer.
+      const known = type === CONTAINER.response || type === CONTAINER.data;
+      const ours = view.getUint32(8, true) === id || code === RC.sessionAlreadyOpen;
+      if (!known || !ours) {
+        if (++skipped > MAX_LEFTOVERS) throw new Error('Balasan kamera tidak dikenal.');
+        continue;
+      }
+      if (type === CONTAINER.response) return { code, data };
       const whole = new Uint8Array(Math.max(length, first.length));
       whole.set(first);
       for (let got = first.length; got < length;) {
@@ -222,7 +239,8 @@ class CanonSession {
   }
 
   private async drainEvents() {
-    while ((await this.pollEvents()).length > 0);
+    const end = Date.now() + DRAIN_LIMIT_MS;
+    while ((await this.pollEvents()).length > 0 && Date.now() < end);
   }
 
   private setOutput(value: number) {
@@ -280,7 +298,7 @@ class CanonSession {
   /** One live view picture, or null when the camera has none ready yet. */
   async previewFrame(): Promise<Blob | null> {
     await this.pollEvents();
-    if (this.liveView === 0) {
+    if (this.liveView !== 1) {
       await this.send(OP.setPropValue, [], [12, PROP_LIVE_VIEW, 1]);
       this.liveView = 1;
     }
@@ -319,7 +337,7 @@ class CanonSession {
   }
 
   async shoot(): Promise<Blob> {
-    await this.drainEvents();
+    await this.pollEvents(); // one read clears old events; draining would delay the flash
     await this.pressShutter();
     const start = Date.now();
     let photo: CameraEvent | undefined;
@@ -364,7 +382,7 @@ class CanonSession {
       await this.leaveShootingMode();
       await this.send(OP.closeSession);
     } finally {
-      await this.device.close();
+      await withTimeout(this.device.close(), CLOSE_TIMEOUT_MS);
     }
   }
 }
@@ -389,7 +407,7 @@ function forgetSession() {
 async function dropSession() {
   const current = session;
   forgetSession();
-  await current?.device.close().catch(() => {});
+  if (current) await withTimeout(current.device.close(), CLOSE_TIMEOUT_MS).catch(() => {});
 }
 
 async function ensureSession(): Promise<CanonSession> {
@@ -472,6 +490,7 @@ export function streamCanonFrames(
 
   const loop = async () => {
     let failingSince: number | null = null;
+    let stalledSince: number | null = null;
     let lastError = new Error('Kamera tidak mengirim gambar live view.');
     while (running) {
       let pause = 20;
@@ -480,7 +499,18 @@ export function streamCanonFrames(
           if (!running) return null;
           const current = await ensureSession();
           try {
-            return await current.previewFrame();
+            const picture = await current.previewFrame();
+            if (picture) {
+              stalledSince = null;
+            } else {
+              stalledSince ??= Date.now();
+              if (Date.now() - stalledSince > PREVIEW_STALL_MS) {
+                stalledSince = null;
+                forgetSession();
+                await current.close().catch(() => {});
+              }
+            }
+            return picture;
           } catch (err) {
             await dropSession();
             throw err;

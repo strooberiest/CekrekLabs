@@ -11,9 +11,11 @@ const event = (type: number, body: Uint8Array) => join(words(8 + body.length, ty
 const LIVE_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
 
 /** Behaves like the M10: one reply queue, 512-byte-safe reads, busy until output mode 8 is set. */
-function fakeCanon({ output = 0, focuses = true } = {}) {
+function fakeCanon({ output = 0, focuses = true, chatty = false, stale = false } = {}) {
   const photo = new Uint8Array(2_500_000).map((_, i) => i % 251);
   const replies: Uint8Array[] = [];
+  // What a page that closed in the middle of a transfer leaves behind in the USB pipe.
+  if (stale) replies.push(new Uint8Array(700).fill(0x5a), join(words(12, 3 | (0x2001 << 16), 57)));
   let events: Uint8Array[] = [];
   const reply = (type: number, code: number, id: number, body = new Uint8Array(0)) =>
     replies.push(join(words(12 + body.length, type | (code << 16), id), body));
@@ -22,6 +24,8 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
     opened: false,
     released: 0,
     viewfinderCalls: 0,
+    hangNextWrite: false,
+    silentFrames: 0,
     configuration: {
       interfaces: [
         {
@@ -44,6 +48,10 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
     claimInterface: async () => {},
     clearHalt: async () => {},
     transferOut: async (_: number, data: ArrayBuffer) => {
+      if (device.hangNextWrite) {
+        device.hangNextWrite = false;
+        await new Promise(() => {});
+      }
       const view = new DataView(data);
       const type = view.getUint16(4, true);
       const op = view.getUint16(6, true);
@@ -66,11 +74,13 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
       }
       if (op === 0x9129) device.released++;
       if (op === 0x9116) {
+        // Live view keeps reporting exposure and focus, so the event list never runs empty.
+        if (chatty && device.viewfinderCalls > 0) events.push(event(0xc1a4, words(1)));
         reply(2, op, id, join(...events, words(8, 0)));
         events = [];
       }
       if (op === 0x9153) {
-        if (++device.viewfinderCalls === 1) code = 0xa102;
+        if (++device.viewfinderCalls === 1 || device.silentFrames-- > 0) code = 0xa102;
         else reply(2, op, id, join(words(12, 4, 0), words(8 + 4, 1), LIVE_JPEG, words(8, 0)));
       }
       if (op === 0x9107) reply(2, op, id, photo.subarray(arg(1), arg(1) + arg(2)));
@@ -88,11 +98,15 @@ function fakeCanon({ output = 0, focuses = true } = {}) {
 }
 
 /** Runs the camera's waits instantly. */
-async function settle<T>(promise: Promise<T>): Promise<T> {
+async function settle<T>(promise: Promise<T>, limitMs = 120_000): Promise<T> {
   let done = false;
+  let waited = 0;
   const mark = () => void (done = true);
   promise.then(mark, mark);
-  while (!done) await vi.advanceTimersByTimeAsync(50);
+  while (!done) {
+    if ((waited += 50) > limitMs) throw new Error(`Still waiting after ${limitMs} ms.`);
+    await vi.advanceTimersByTimeAsync(50);
+  }
   return promise;
 }
 
@@ -166,6 +180,42 @@ describe('Canon over WebUSB', () => {
     expect(frames.length).toBe(after);
     expect(device.opened).toBe(false);
     expect(lost).not.toHaveBeenCalled();
+  });
+
+  const firstFrame = (canon: Awaited<ReturnType<typeof load>>) =>
+    settle(
+      new Promise<() => void>((resolve, reject) => {
+        const stop = canon.streamCanonFrames(async () => resolve(stop), reject);
+      }),
+      60_000,
+    );
+
+  it('reopens the live view after a stop while the camera keeps sending events', async () => {
+    const canon = await load(fakeCanon({ chatty: true }).device);
+    for (let i = 0; i < 3; i++) {
+      (await firstFrame(canon))();
+      await settle(canon.releaseCanon(), 60_000);
+    }
+  });
+
+  it('ignores leftovers of a page that closed in the middle of a transfer', async () => {
+    const canon = await load(fakeCanon({ stale: true }).device);
+    (await firstFrame(canon))();
+  });
+
+  it('recovers when a USB write never completes', async () => {
+    const { device } = fakeCanon();
+    const canon = await load(device);
+    (await firstFrame(canon))();
+    device.hangNextWrite = true;
+    (await firstFrame(canon))();
+  });
+
+  it('restarts the session when the live view stays silent', async () => {
+    const { device } = fakeCanon();
+    device.silentFrames = 250;
+    const canon = await load(device);
+    (await firstFrame(canon))();
   });
 
   it('reports the live view as lost when the camera is gone', async () => {
