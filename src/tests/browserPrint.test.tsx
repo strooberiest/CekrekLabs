@@ -3,7 +3,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { adminApi } from '../features/admin/adminApi';
 import {
+  adoptLaptopPrinter,
   getPrintCrop,
+  getPrintTarget,
   printSessionSheet,
   setPrintCrop,
   setPrintTarget,
@@ -74,6 +76,16 @@ describe("printing on the laptop's own printer", () => {
     );
     localStorage.setItem('cekreklabs-print-crop', '{"top":99,"left":"x"}');
     expect(getPrintCrop()).toEqual({ top: 1, right: 3.5, bottom: 4, left: 2 });
+  });
+
+  it("uses the laptop's printer when opened from the desktop icon, unless an admin chose", () => {
+    adoptLaptopPrinter('');
+    expect(getPrintTarget()).toBe('server');
+    adoptLaptopPrinter('?printer=laptop');
+    expect(getPrintTarget()).toBe('browser');
+    setPrintTarget('server');
+    adoptLaptopPrinter('?printer=laptop');
+    expect(getPrintTarget()).toBe('server');
   });
 
   it('offers a reprint of an unconfirmed print only where Chrome prints', () => {

@@ -68,12 +68,9 @@ export const BrowserPrintPanel: React.FC = () => {
       {target === 'browser' && (
         <>
           <p>
-            Jadikan printer foto sebagai printer default Windows dengan kertas 4×6 inci. Supaya
-            tercetak tanpa dialog, tutup semua jendela Chrome, tekan Windows + R, lalu jalankan:
+            Foto tercetak tanpa dialog kalau booth dibuka dari ikon CekrekLabs di desktop, dan
+            printer foto menjadi printer default dengan kertas 4×6.
           </p>
-          <code className="block break-all bg-slate-100 p-2.5 font-mono text-[#0B2540]">
-            chrome --kiosk-printing --use-system-default-printer {window.location.origin}
-          </code>
           <fieldset>
             <legend className="mb-1 font-bold text-[#0B2540]">Tepi yang terpotong (mm)</legend>
             <p className="mb-2">

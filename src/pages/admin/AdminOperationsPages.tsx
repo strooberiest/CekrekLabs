@@ -24,6 +24,7 @@ import {
 } from '../../features/admin/adminApi';
 import { printGallerySheet } from '../../features/print/browserPrint';
 import { BrowserPrintPanel } from './BrowserPrintPanel';
+import { LaptopSetupPanel } from './LaptopSetupPanel';
 import { UsbCameraPanel } from './UsbCameraPanel';
 
 /* ======================== 1. GALLERIES PAGE ======================== */
@@ -460,6 +461,7 @@ export const AdminCameraPage: React.FC = () => {
     return (
       <div className="space-y-5">
         <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Kamera</h1>
+        <LaptopSetupPanel />
         <UsbCameraPanel />
         <p className="text-xs text-slate-500">
           {configUnavailable
@@ -479,6 +481,7 @@ export const AdminCameraPage: React.FC = () => {
         </p>
       </div>
 
+      <LaptopSetupPanel />
       <UsbCameraPanel />
 
       {savedMsg && <div className="bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">{savedMsg}</div>}
@@ -617,6 +620,7 @@ export const AdminPrinterPage: React.FC = () => {
     return (
       <div className="space-y-5">
         <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Printer</h1>
+        <LaptopSetupPanel />
         <BrowserPrintPanel />
       </div>
     );
@@ -631,6 +635,7 @@ export const AdminPrinterPage: React.FC = () => {
         </p>
       </div>
 
+      <LaptopSetupPanel />
       <BrowserPrintPanel />
 
       {msg && <div className="bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-900">{msg}</div>}

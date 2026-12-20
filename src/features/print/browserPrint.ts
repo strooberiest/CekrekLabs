@@ -54,6 +54,16 @@ export function setPrintTarget(target: PrintTarget) {
   window.localStorage.setItem(TARGET_KEY, target);
 }
 
+/** The desktop icon opens the booth with `?printer=laptop`; an admin's own choice wins. */
+export function adoptLaptopPrinter(search = window.location.search) {
+  if (new URLSearchParams(search).get('printer') !== 'laptop') return;
+  try {
+    if (!window.localStorage.getItem(TARGET_KEY)) setPrintTarget('browser');
+  } catch {
+    // Without storage the choice cannot be kept; Admin → Printer still works.
+  }
+}
+
 export function getPrintCrop(): PrintCrop {
   try {
     const stored = JSON.parse(window.localStorage.getItem(CROP_KEY) ?? '{}') as Partial<PrintCrop>;
