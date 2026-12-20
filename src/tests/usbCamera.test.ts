@@ -125,32 +125,32 @@ describe('Canon over WebUSB', () => {
       configurable: true,
       value: { getDevices: async () => (device ? [device] : []) },
     });
-    return import('../features/camera/canonWebUsb');
+    return import('../features/camera/usbCamera');
   };
 
   it('returns the complete photo, for consecutive shots', async () => {
     const { device, photo } = fakeCanon();
     const canon = await load(device);
     for (let i = 0; i < 2; i++) {
-      const blob = await settle(canon.shootCanon());
+      const blob = await settle(canon.shootCamera());
       expect(blob.type).toBe('image/jpeg');
       expect(blob.size).toBe(photo.length);
     }
-    await settle(canon.releaseCanon());
+    await settle(canon.releaseCamera());
     expect(device.opened).toBe(false);
   });
 
   it('recovers when the previous session was not closed cleanly', async () => {
     const { device, photo } = fakeCanon({ output: 8 });
     const canon = await load(device);
-    expect((await settle(canon.shootCanon())).size).toBe(photo.length);
-    await settle(canon.releaseCanon());
+    expect((await settle(canon.shootCamera())).size).toBe(photo.length);
+    await settle(canon.releaseCamera());
   });
 
   it('releases the shutter and reports a shot that never focused', async () => {
     const { device } = fakeCanon({ focuses: false });
     const canon = await load(device);
-    await expect(settle(canon.shootCanon())).rejects.toThrow('MF');
+    await expect(settle(canon.shootCamera())).rejects.toThrow('MF');
     expect(device.released).toBe(1);
     expect(device.opened).toBe(false);
   });
@@ -163,18 +163,18 @@ describe('Canon over WebUSB', () => {
     let stop = () => {};
     await settle(
       new Promise<void>((resolve) => {
-        stop = canon.streamCanonFrames(async (jpeg) => {
+        stop = canon.streamCameraFrames(async (jpeg) => {
           if (frames.push(jpeg) === 3) resolve();
         }, lost);
       }),
     );
     expect(frames[0].size).toBe(LIVE_JPEG.length);
     const before = frames.length;
-    expect((await settle(canon.shootCanon())).size).toBe(photo.length);
+    expect((await settle(canon.shootCamera())).size).toBe(photo.length);
     await vi.advanceTimersByTimeAsync(100);
     expect(frames.length).toBeGreaterThan(before);
     stop();
-    await settle(canon.releaseCanon());
+    await settle(canon.releaseCamera());
     const after = frames.length;
     await vi.advanceTimersByTimeAsync(2000);
     expect(frames.length).toBe(after);
@@ -185,7 +185,7 @@ describe('Canon over WebUSB', () => {
   const firstFrame = (canon: Awaited<ReturnType<typeof load>>) =>
     settle(
       new Promise<() => void>((resolve, reject) => {
-        const stop = canon.streamCanonFrames(async () => resolve(stop), reject);
+        const stop = canon.streamCameraFrames(async () => resolve(stop), reject);
       }),
       60_000,
     );
@@ -194,7 +194,7 @@ describe('Canon over WebUSB', () => {
     const canon = await load(fakeCanon({ chatty: true }).device);
     for (let i = 0; i < 3; i++) {
       (await firstFrame(canon))();
-      await settle(canon.releaseCanon(), 60_000);
+      await settle(canon.releaseCamera(), 60_000);
     }
   });
 
@@ -221,13 +221,13 @@ describe('Canon over WebUSB', () => {
   it('reports the live view as lost when the camera is gone', async () => {
     const canon = await load(null);
     const lost = await settle(
-      new Promise<Error>((resolve) => canon.streamCanonFrames(async () => {}, resolve)),
+      new Promise<Error>((resolve) => canon.streamCameraFrames(async () => {}, resolve)),
     );
     expect(lost.message).toContain('belum dihubungkan');
   });
 
   it('fails clearly when no Canon was granted', async () => {
     const canon = await load(null);
-    await expect(settle(canon.shootCanon())).rejects.toThrow('belum dihubungkan');
+    await expect(settle(canon.shootCamera())).rejects.toThrow('belum dihubungkan');
   });
 });

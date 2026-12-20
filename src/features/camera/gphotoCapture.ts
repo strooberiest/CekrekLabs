@@ -1,5 +1,6 @@
 import type { CapturedPhoto } from '../../types/frame';
-import { findGrantedCanon, shootCanon } from './canonWebUsb';
+import { getCameraModel, type PreviewSource } from './cameraSettings';
+import { CAMERAS, findGrantedCamera, getShutterLeadMs, shootCamera } from './usbCamera';
 
 export interface GphotoCameraStatus {
   available: boolean;
@@ -8,7 +9,6 @@ export interface GphotoCameraStatus {
   shutterLeadMs: number;
 }
 
-const WEB_USB_SHUTTER_LEAD_MS = 1500;
 /** The local service opens a new gphoto2 session for every photo, which takes longer. */
 const LOCAL_SERVICE_SHUTTER_LEAD_MS = 3200;
 export const NO_USB_CAMERA: GphotoCameraStatus = {
@@ -24,8 +24,12 @@ export async function fetchGphotoCameraStatus(): Promise<GphotoCameraStatus> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
     return NO_USB_CAMERA;
   }
-  if (await findGrantedCanon()) {
-    return { available: true, model: 'Canon', shutterLeadMs: WEB_USB_SHUTTER_LEAD_MS };
+  if (await findGrantedCamera()) {
+    return {
+      available: true,
+      model: CAMERAS[getCameraModel()].name,
+      shutterLeadMs: getShutterLeadMs(),
+    };
   }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 2500);
@@ -71,15 +75,16 @@ export function isCaptureCardVideoDevice(activeLabel: string | undefined): boole
 
 /**
  * Picks the live preview camera. A Canon connected over USB freezes its HDMI output, so its capture
- * card shows no live picture: the preview then comes from a regular webcam.
+ * card shows no live picture: the preview then comes from a regular webcam. A Sony's stays live.
  */
 export function pickPreviewDevice<T extends { kind: string; deviceId: string; label: string }>(
   devices: T[],
   usbCameraModel: string | null,
+  source?: PreviewSource,
 ): T | undefined {
   const cams = devices.filter((d) => d.kind === 'videoinput' && d.deviceId && d.label);
   const directCamera = cams.find((d) => /canon|eos|dslr|mirrorless/i.test(d.label));
-  if (usbCameraModel && /canon/i.test(usbCameraModel)) {
+  if (source === 'webcam' || (usbCameraModel && /canon/i.test(usbCameraModel))) {
     const webcam = cams.find(
       (d) => !isGphotoVideoDevice(d.label, usbCameraModel) && !isCaptureCardVideoDevice(d.label),
     );
@@ -116,7 +121,7 @@ function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
 
 /** Takes the photo over USB from this browser when allowed, else through the local booth service. */
 async function requestCameraPhoto(signal: AbortSignal): Promise<Blob | null> {
-  if (await findGrantedCanon()) return shootCanon();
+  if (await findGrantedCamera()) return shootCamera();
   const res = await fetch('/api/booth/camera/capture', {
     method: 'POST',
     cache: 'no-store',

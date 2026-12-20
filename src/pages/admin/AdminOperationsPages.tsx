@@ -22,7 +22,7 @@ import {
   type AdminRole,
   type AdminUser,
 } from '../../features/admin/adminApi';
-import { CanonUsbPanel } from './CanonUsbPanel';
+import { UsbCameraPanel } from './UsbCameraPanel';
 
 /* ======================== 1. GALLERIES PAGE ======================== */
 function resolveGalleryShareUrl(item: AdminGalleryItem): string | null {
@@ -422,7 +422,7 @@ export const AdminCameraPage: React.FC = () => {
     return (
       <div className="space-y-5">
         <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Kamera</h1>
-        <CanonUsbPanel />
+        <UsbCameraPanel />
         <p className="text-xs text-slate-500">
           {configUnavailable
             ? 'Pengaturan webcam hanya tersedia di layanan booth lokal.'
@@ -441,7 +441,7 @@ export const AdminCameraPage: React.FC = () => {
         </p>
       </div>
 
-      <CanonUsbPanel />
+      <UsbCameraPanel />
 
       {savedMsg && <div className="bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">{savedMsg}</div>}
 

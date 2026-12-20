@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gphotoCapture';
-import { findGrantedCanon } from './canonWebUsb';
-import { getPreviewSource, openCanonPreview } from './canonPreview';
+import { getCameraModel, getPreviewSource } from './cameraSettings';
+import { openUsbPreview } from './cameraPreview';
+import { findGrantedCamera } from './usbCamera';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -212,6 +213,7 @@ export function useCamera(): UseCameraResult {
             return pickPreviewDevice(
               await navigator.mediaDevices.enumerateDevices(),
               usbCamera.available ? usbCamera.model : null,
+              usbCamera.available ? getPreviewSource() : undefined,
             );
           } catch {
             return undefined;
@@ -243,9 +245,9 @@ export function useCamera(): UseCameraResult {
           return openPreferred(revealed);
         };
         const openCanon = async (): Promise<MediaStream | null> => {
-          if (!(await findGrantedCanon())) return null;
+          if (getCameraModel() !== 'canon' || !(await findGrantedCamera())) return null;
           try {
-            const preview = await openCanonPreview(() => {
+            const preview = await openUsbPreview(() => {
               if (!mountedRef.current || stopCanonPreviewRef.current !== preview.stop) return;
               setIsReady(false);
               setError(id.camera.disconnected);
@@ -261,7 +263,7 @@ export function useCamera(): UseCameraResult {
 
         // The chosen source is used whenever it exists. The Canon only replaces a missing webcam:
         // a webcam that is busy or blocked is reported, so it can be fixed.
-        const canonFirst = !deviceId && !overrideFacing && getPreviewSource() === 'canon';
+        const canonFirst = !deviceId && !overrideFacing && getPreviewSource() === 'camera';
         let stream = canonFirst ? await openCanon() : null;
         if (!stream) {
           try {

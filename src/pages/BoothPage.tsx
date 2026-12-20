@@ -29,7 +29,7 @@ import {
   isGphotoVideoDevice,
   type GphotoCameraStatus,
 } from '../features/camera/gphotoCapture';
-import { findGrantedCanon, warmUpCanon } from '../features/camera/canonWebUsb';
+import { findGrantedCamera, warmUpCamera } from '../features/camera/usbCamera';
 import {
   extractSlotSegmentFromRecording,
   useLivePhotoRecorder,
@@ -186,8 +186,8 @@ export const BoothPage: React.FC = () => {
     if (import.meta.env.MODE === 'test') return;
     let cancelled = false;
     // Open the camera session now: it takes seconds the first countdown does not have.
-    void findGrantedCanon().then((canon) => {
-      if (canon && !cancelled) warmUpCanon().catch(() => {});
+    void findGrantedCamera().then((camera) => {
+      if (camera && !cancelled) warmUpCamera().catch(() => {});
     });
     void fetchGphotoCameraStatus().then((status) => {
       if (!cancelled) {
