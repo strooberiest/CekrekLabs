@@ -50,12 +50,45 @@ export const PREFERRED_VIDEO_MIME_TYPES = [
 ];
 
 /**
+ * On some laptops the hardware encoder keeps hold of the camera's pictures, so the preview
+ * freezes as soon as recording starts. Such a laptop remembers which encoder did that.
+ */
+type EncoderFamily = 'h264' | 'other';
+const FROZEN_ENCODERS_KEY = 'cekreklabs-frozen-encoders';
+const FREEZE_WATCH_MS = 3000;
+const FREEZE_LIMIT_MS = 1000;
+const FREEZE_CHECK_MS = 200;
+
+const encoderFamily = (mime: string): EncoderFamily =>
+  /mp4|avc|h264/i.test(mime) ? 'h264' : 'other';
+
+function getFrozenEncoders(): string[] {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(FROZEN_ENCODERS_KEY) ?? '[]');
+    return Array.isArray(stored) ? stored.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberFrozenEncoder(mime: string) {
+  try {
+    const all = new Set([...getFrozenEncoders(), encoderFamily(mime)]);
+    window.localStorage.setItem(FROZEN_ENCODERS_KEY, JSON.stringify([...all]));
+  } catch {
+    // Without storage the next recording is simply watched again.
+  }
+}
+
+/**
  * Selects the highest-performance hardware-friendly MediaRecorder MIME type via MediaRecorder.isTypeSupported().
  */
 export function selectSupportedVideoMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return '';
   if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  const frozen = getFrozenEncoders();
   for (const mime of PREFERRED_VIDEO_MIME_TYPES) {
+    if (frozen.includes(encoderFamily(mime))) continue;
     try {
       if (MediaRecorder.isTypeSupported(mime)) return mime;
     } catch {
@@ -241,6 +274,7 @@ export function useLivePhotoRecorder(
 
   const activeSessionRef = useRef<ActiveMediaSession | null>(null);
   const tailTimeoutRef = useRef<number | null>(null);
+  const freezeTimerRef = useRef<number | null>(null);
   const runCounterRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -274,8 +308,14 @@ export function useLivePhotoRecorder(
     }
   }, []);
 
+  const clearFreezeWatch = useCallback(() => {
+    if (freezeTimerRef.current !== null) window.clearInterval(freezeTimerRef.current);
+    freezeTimerRef.current = null;
+  }, []);
+
   const stopAndDiscard = useCallback(() => {
     clearTailTimer();
+    clearFreezeWatch();
     runCounterRef.current += 1;
     const prev = activeSessionRef.current;
     activeSessionRef.current = null;
@@ -297,7 +337,46 @@ export function useLivePhotoRecorder(
       setIsRecording(false);
       setIsPaused(false);
     }
-  }, [clearTailTimer, stopSessionRvfc]);
+  }, [clearFreezeWatch, clearTailTimer, stopSessionRvfc]);
+
+  /** Gives up this recording if it freezes the preview: the customer must keep seeing themselves. */
+  const watchForFreeze = useCallback(
+    (session: ActiveMediaSession, video: HTMLVideoElement) => {
+      const startedAt = performance.now();
+      let lastPicture = startedAt;
+      let lastCheck = startedAt;
+      let lastCount = 0;
+      freezeTimerRef.current = window.setInterval(() => {
+        const now = performance.now();
+        const pageWasBusy = now - lastCheck > FREEZE_CHECK_MS * 2;
+        lastCheck = now;
+        if (activeSessionRef.current !== session || now - startedAt > FREEZE_WATCH_MS) {
+          clearFreezeWatch();
+          return;
+        }
+        if (
+          session.measuredFrameCount !== lastCount ||
+          pageWasBusy ||
+          session.resumedAt === null ||
+          document.hidden
+        ) {
+          lastCount = session.measuredFrameCount;
+          lastPicture = now;
+          return;
+        }
+        if (now - lastPicture < FREEZE_LIMIT_MS) return;
+        console.warn('[live-photo] Recorder froze the preview:', session.mimeType);
+        rememberFrozenEncoder(session.mimeType);
+        stopAndDiscard();
+        // Reattaching makes the video element pick the released camera up again.
+        const { srcObject } = video;
+        video.srcObject = null;
+        video.srcObject = srcObject;
+        void video.play().catch(() => {});
+      }, FREEZE_CHECK_MS);
+    },
+    [clearFreezeWatch, stopAndDiscard],
+  );
 
   const startSessionRecording = useCallback(
     (options: StartSessionRecordingOptions): boolean => {
@@ -339,6 +418,8 @@ export function useLivePhotoRecorder(
         typeof MediaStream !== 'undefined' ? new MediaStream([videoTrack]) : stream;
 
       const mimeType = selectSupportedVideoMimeType();
+      // Every encoder froze this laptop's preview before: take photos without the live video.
+      if (!mimeType && getFrozenEncoders().length > 0) return false;
       const targetBitrate = computeAdaptiveRecordingBitrate(actualHeight, videoBitsPerSecond);
       const recorderOpts: MediaRecorderOptions = {
         videoBitsPerSecond: targetBitrate,
@@ -417,13 +498,18 @@ export function useLivePhotoRecorder(
       }
 
       activeSessionRef.current = session;
+      // A canvas track (Canon over USB) pauses by itself while the camera takes a photo.
+      const fromCanvas =
+        typeof CanvasCaptureMediaStreamTrack !== 'undefined' &&
+        videoTrack instanceof CanvasCaptureMediaStreamTrack;
+      if (session.rvfcHandle !== null && video && !fromCanvas) watchForFreeze(session, video);
       if (mountedRef.current) {
         setIsRecording(true);
         setIsPaused(false);
       }
       return true;
     },
-    [stopAndDiscard, videoRef],
+    [stopAndDiscard, videoRef, watchForFreeze],
   );
 
   const markShotTimestamp = useCallback((slotIndex: number, capturedAt = Date.now()): number => {
