@@ -80,7 +80,7 @@ export const INITIAL_PRINT_JOB: PrintJobState = {
   status: 'idle',
   completionConfirmed: false,
   attempts: 0,
-  printerName: 'Epson L3110',
+  printerName: '',
   spoolerJobId: null,
   message: '',
   error: null,

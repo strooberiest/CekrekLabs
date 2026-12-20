@@ -48,6 +48,7 @@ import {
   composeDualStrip4RCanvas,
   computePrintStripRenderSize,
 } from '../features/print/layout4R';
+import { getPrintTarget, printSessionSheet } from '../features/print/browserPrint';
 import { submitSilentPrintJob } from '../features/delivery/boothApi';
 import { stopSessionTimerOnBackend } from '../features/payments/paymentApi';
 import { OVERTIME_PAYMENT_THRESHOLD_SECONDS } from '../features/packages/packages';
@@ -721,6 +722,14 @@ export const ReviewPage: React.FC = () => {
             if (useSessionStore.getState().sessionId !== activeSessionId) return;
             if (res.sessionToken) {
               useSessionStore.getState().setSessionToken(res.sessionToken);
+            }
+            if (getPrintTarget() === 'browser') {
+              // Only after the server accepted the session, so unpaid sessions never print.
+              void printSessionSheet(activeSessionId, printSheet4RPng, (partial) => {
+                if (useSessionStore.getState().sessionId !== activeSessionId) return;
+                useSessionStore.getState().setPrintJob(partial);
+              });
+              return;
             }
             useSessionStore.getState().setPrintJob(res.session.printJob);
           })

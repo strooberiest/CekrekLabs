@@ -22,6 +22,8 @@ import {
   type AdminRole,
   type AdminUser,
 } from '../../features/admin/adminApi';
+import { printGallerySheet } from '../../features/print/browserPrint';
+import { BrowserPrintPanel } from './BrowserPrintPanel';
 import { UsbCameraPanel } from './UsbCameraPanel';
 
 /* ======================== 1. GALLERIES PAGE ======================== */
@@ -43,6 +45,8 @@ export const AdminGalleriesPage: React.FC = () => {
   const [qrModalItem, setQrModalItem] = useState<AdminGalleryItem | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
+  const [printingHash, setPrintingHash] = useState<string | null>(null);
+  const [printMsg, setPrintMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,6 +103,22 @@ export const AdminGalleriesPage: React.FC = () => {
     };
   }, [qrModalUrl]);
 
+  const handlePrint = async (item: AdminGalleryItem) => {
+    const token = item.localPath?.split('/').pop();
+    if (!token || printingHash) return;
+    if (!window.confirm(`Cetak 1 lembar foto 4R sesi ${item.sessionId}?`)) return;
+    setPrintingHash(item.tokenHash);
+    setPrintMsg(null);
+    try {
+      await printGallerySheet(token);
+      setPrintMsg(`Foto sesi ${item.sessionId} dikirim ke printer. Cek baki printer.`);
+    } catch (err) {
+      setPrintMsg(`Cetak gagal: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPrintingHash(null);
+    }
+  };
+
   const handleCopyUrl = useCallback(async (tokenHash: string, url: string) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -128,6 +148,12 @@ export const AdminGalleriesPage: React.FC = () => {
           <RefreshCw className="h-3.5 w-3.5" /> Segarkan
         </button>
       </div>
+
+      {printMsg && (
+        <p role="status" className="bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-900">
+          {printMsg}
+        </p>
+      )}
 
       <div className="overflow-x-auto border border-slate-200 bg-white shadow-sm">
         <table className="w-full text-left text-xs">
@@ -206,6 +232,18 @@ export const AdminGalleriesPage: React.FC = () => {
                             >
                               <QrCode className="h-3 w-3" /> QR
                             </button>
+                            {g.localPath && (
+                              <button
+                                type="button"
+                                data-testid={`gallery-print-${g.sessionId}`}
+                                disabled={printingHash !== null}
+                                onClick={() => void handlePrint(g)}
+                                className="inline-flex items-center gap-1 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                <Printer className="h-3 w-3" />{' '}
+                                {printingHash === g.tokenHash ? 'Mengirim...' : 'Cetak'}
+                              </button>
+                            )}
                             <a
                               href={shareUrl}
                               target="_blank"
@@ -565,22 +603,35 @@ export const AdminPrinterPage: React.FC = () => {
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    void adminApi.getPrinter().then((res) => {
-      setConfig(res.printerConfig);
-      setPrinters(res.detected.printers);
-    });
+    adminApi
+      .getPrinter()
+      .then((res) => {
+        setConfig(res.printerConfig);
+        setPrinters(res.detected.printers);
+      })
+      // Online there is no printer behind the server; the laptop's own panel still works.
+      .catch(() => {});
   }, []);
 
-  if (!config) return <p className="text-xs text-slate-500">Memuat pengaturan printer...</p>;
+  if (!config) {
+    return (
+      <div className="space-y-5">
+        <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Printer</h1>
+        <BrowserPrintPanel />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Printer (Epson L3110)</h1>
+        <h1 className="font-display text-2xl font-black text-[#0B2540]">Pengaturan Printer</h1>
         <p className="text-xs text-slate-500">
           Konfigurasi silent printing lokal melalui CUPS · Endpoint cetak hanya dapat diakses oleh admin/sesi terautentikasi
         </p>
       </div>
+
+      <BrowserPrintPanel />
 
       {msg && <div className="bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-900">{msg}</div>}
 

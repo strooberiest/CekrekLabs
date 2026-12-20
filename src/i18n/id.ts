@@ -560,7 +560,7 @@ export const id = {
   printStatus: {
     prefix: 'Cetak',
     completedLabel: 'Selesai',
-    completedDetail: 'Foto selesai dicetak di Epson L3110',
+    completedDetail: 'Foto selesai dicetak',
     printingLabel: 'Mencetak',
     printingDetail: 'Sedang mencetak foto 4R...',
     queuedLabel: 'Antre',
@@ -614,7 +614,7 @@ export const id = {
     title: 'Terima Kasih!',
     printDone: 'Jangan lupa ambil hasil cetak fotomu, ya!',
     printActivePrinting:
-      'Fotomu sedang dicetak di Epson L3110. Tunggu sebentar di dekat baki printer, ya.',
+      'Fotomu sedang dicetak. Tunggu sebentar di dekat baki printer, ya.',
     printActiveQueued:
       'Fotomu sudah masuk antrean printer. Tunggu sebentar selagi proses cetak berjalan.',
     printError:

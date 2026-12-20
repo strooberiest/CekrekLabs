@@ -20,6 +20,7 @@ import {
   OVERTIME_FEE_IDR,
   OVERTIME_PAYMENT_THRESHOLD_SECONDS,
 } from '../features/packages/packages';
+import { getPrintTarget, printSessionSheet } from '../features/print/browserPrint';
 import { PrintStatusBadge } from '../features/delivery/components/PrintStatusBadge';
 import {
   fetchBoothSessionStatus,
@@ -121,7 +122,8 @@ export const SessionCompletePage: React.FC = () => {
       try {
         const res = await fetchBoothSessionStatus(sessionId, sessionToken);
         if (!active) return;
-        setPrintJob(res.session.printJob);
+        // The server cannot see a printer that is connected to this laptop.
+        if (getPrintTarget() === 'server') setPrintJob(res.session.printJob);
         if (res.session.liveVideoJob) {
           setLiveVideoJob(res.session.liveVideoJob);
         }
@@ -195,9 +197,13 @@ export const SessionCompletePage: React.FC = () => {
   const handleOperatorRetryPrint = useCallback(
     async (operatorPin: string) => {
       const updated = await retryPrintAsOperator({ sessionId, operatorPin });
+      if (getPrintTarget() === 'browser' && exportObjectUrl) {
+        await printSessionSheet(sessionId, exportObjectUrl, setPrintJob, { reprint: true });
+        return;
+      }
       setPrintJob(updated.printJob);
     },
-    [sessionId, setPrintJob],
+    [exportObjectUrl, sessionId, setPrintJob],
   );
 
   const handleRetryGallery = async () => {
@@ -284,6 +290,7 @@ export const SessionCompletePage: React.FC = () => {
             <PrintStatusBadge
               printJob={printJob}
               onOperatorRetry={handleOperatorRetryPrint}
+              canReprint={getPrintTarget() === 'browser'}
             />
           </div>
         </div>

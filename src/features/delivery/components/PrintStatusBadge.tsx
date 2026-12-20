@@ -6,6 +6,8 @@ import { id, translateCustomerError } from '../../../i18n';
 interface PrintStatusBadgeProps {
   printJob: PrintJobState;
   onOperatorRetry?: (pin: string) => Promise<void>;
+  /** Chrome cannot confirm a print, so staff may also reprint a sheet that never came out. */
+  canReprint?: boolean;
 }
 
 /**
@@ -16,12 +18,15 @@ interface PrintStatusBadgeProps {
 export const PrintStatusBadge: React.FC<PrintStatusBadgeProps> = ({
   printJob,
   onOperatorRetry,
+  canReprint = false,
 }) => {
   const [retryOpen, setRetryOpen] = useState(false);
   const [pin, setPin] = useState('');
   const [retrying, setRetrying] = useState(false);
   const [retryErr, setRetryErr] = useState<string | null>(null);
 
+  const retryAllowed =
+    printJob.status === 'error' || (canReprint && printJob.status === 'unknown');
   const isConfirmedDone =
     printJob.status === 'completed' && printJob.completionConfirmed === true;
 
@@ -121,8 +126,8 @@ export const PrintStatusBadge: React.FC<PrintStatusBadgeProps> = ({
         </span>
         <span className="text-[11px] font-bold opacity-90">{badgeMeta.detail}</span>
 
-        {/* Operator-only retry strictly on explicit error (never on unknown/active status) */}
-        {printJob.status === 'error' && onOperatorRetry && (
+        {/* Operator-only retry, never while a print is still active */}
+        {retryAllowed && onOperatorRetry && (
           <button
             type="button"
             onClick={() => {
@@ -137,7 +142,7 @@ export const PrintStatusBadge: React.FC<PrintStatusBadgeProps> = ({
         )}
       </div>
 
-      {retryOpen && printJob.status === 'error' && onOperatorRetry && (
+      {retryOpen && retryAllowed && onOperatorRetry && (
         <form
           onSubmit={(e) => void handleOperatorSubmit(e)}
           className="flex flex-wrap items-center gap-2 bg-[#043654] p-2.5 text-xs text-[#FFF9EB]"
