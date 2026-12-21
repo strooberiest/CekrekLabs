@@ -46,7 +46,9 @@ import { getFilterById } from '../features/filters/registry';
 import { composeFrameToCanvas } from '../features/export/compositor';
 import {
   composeDualStrip4RCanvas,
-  computePrintStripRenderSize,
+  computeDigitalStripRenderSize,
+  DIGITAL_SHEET_4R_HEIGHT,
+  DIGITAL_SHEET_4R_WIDTH,
 } from '../features/print/layout4R';
 import { getPrintTarget, printSessionSheet } from '../features/print/browserPrint';
 import { submitSilentPrintJob } from '../features/delivery/boothApi';
@@ -657,25 +659,32 @@ export const ReviewPage: React.FC = () => {
     });
 
     try {
-      // 1) Render directly at the strip's final 4R print dimensions. Some legacy
-      // frame PNGs are only ~200px wide; flattening photos at that size and then
-      // enlarging the result to 4R permanently destroys camera detail.
-      const printStripSize = computePrintStripRenderSize(frame.width, frame.height);
+      // 1) Render directly from untouched camera captures at the 2× archival
+      // strip dimensions. Some legacy frame PNGs are only ~200px wide; output
+      // dimensions must never be inherited from those low-resolution assets.
+      const digitalStripSize = computeDigitalStripRenderSize(frame.width, frame.height);
       const stripCanvas = await composeFrameToCanvas({
         ...buildComposeOptions(),
         renderStickers: true,
         previewMaxDimension: undefined,
-        targetWidth: printStripSize.width,
-        targetHeight: printStripSize.height,
+        targetWidth: digitalStripSize.width,
+        targetHeight: digitalStripSize.height,
         centerAndTrim: false,
       });
 
-      // 2) Double the strip into a 300 DPI 4R Dual-Strip sheet (1200x1800px) for BOTH printing AND final digital photo
-      const sheet4RCanvas = composeDualStrip4RCanvas(stripCanvas);
-      const sheet4RPng = sheet4RCanvas.toDataURL('image/png');
+      // 2) Preserve a 2× (2400×3600) lossless gallery/download master, while
+      // deriving the printer's exact 300-PPI 1200×1800 sheet from that HD render.
+      const digitalSheetCanvas = composeDualStrip4RCanvas(
+        stripCanvas,
+        DIGITAL_SHEET_4R_WIDTH,
+        DIGITAL_SHEET_4R_HEIGHT,
+      );
+      const printSheet4RCanvas = composeDualStrip4RCanvas(stripCanvas);
+      const digitalPng = digitalSheetCanvas.toDataURL('image/png');
+      const printSheet4RPng = printSheet4RCanvas.toDataURL('image/png');
 
       const digitalBlob = await new Promise<Blob>((resolve, reject) => {
-        sheet4RCanvas.toBlob(
+        digitalSheetCanvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error(id.editor.encodePngError))),
           'image/png',
           1,
@@ -685,11 +694,8 @@ export const ReviewPage: React.FC = () => {
       // 3) Store final 4R double-strip HD artwork internally for /complete preview & Private QR Gallery
       setExportResult(digitalBlob, null);
 
-      const digitalPng = sheet4RPng;
-      const printSheet4RPng = sheet4RPng;
-
       // 3b) Prepare lightweight preview & untouched original raw captures separately
-      const framedPreview = createCanvasPreviewJpeg(sheet4RCanvas);
+      const framedPreview = createCanvasPreviewJpeg(digitalSheetCanvas);
       const originalsPayload = await buildOriginalSessionPhotosPayload(
         photos,
         frame.slots.length,

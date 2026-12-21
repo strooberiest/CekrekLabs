@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { computeCoverCropRect, getFilterCss } from '../features/export/compositor';
 import {
+  computeDigitalStripRenderSize,
   computeDualStrip4RLayout,
   computePrintStripRenderSize,
+  DIGITAL_SHEET_4R_HEIGHT,
+  DIGITAL_SHEET_4R_WIDTH,
 } from '../features/print/layout4R';
 
 describe('Cover-Crop Math & Filter Policy', () => {
@@ -61,5 +64,25 @@ describe('Cover-Crop Math & Filter Policy', () => {
     const layout = computeDualStrip4RLayout(213, 638);
     expect(layout.leftStrip).toEqual({ x: 0, y: 0, width: 600, height: 1800 });
     expect(layout.rightStrip).toEqual({ x: 600, y: 0, width: 600, height: 1800 });
+  });
+
+  it('renders the downloadable framed photo at 2x while retaining the 300-PPI print sheet', () => {
+    expect(DIGITAL_SHEET_4R_WIDTH).toBe(2400);
+    expect(DIGITAL_SHEET_4R_HEIGHT).toBe(3600);
+
+    const digitalStrip = computeDigitalStripRenderSize(213, 638);
+    expect(digitalStrip).toEqual({ width: 1200, height: 3600 });
+
+    const digitalLayout = computeDualStrip4RLayout(
+      digitalStrip.width,
+      digitalStrip.height,
+      DIGITAL_SHEET_4R_WIDTH,
+      DIGITAL_SHEET_4R_HEIGHT,
+    );
+    expect(digitalLayout.leftStrip).toEqual({ x: 0, y: 0, width: 1200, height: 3600 });
+    expect(digitalLayout.rightStrip).toEqual({ x: 1200, y: 0, width: 1200, height: 3600 });
+
+    // Printing remains a correctly sized 4R 300-PPI sheet.
+    expect(computePrintStripRenderSize(213, 638)).toEqual({ width: 600, height: 1800 });
   });
 });

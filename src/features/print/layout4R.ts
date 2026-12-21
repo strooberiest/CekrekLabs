@@ -12,6 +12,14 @@
 export const SHEET_4R_WIDTH = 1200;
 export const SHEET_4R_HEIGHT = 1800;
 
+/**
+ * 2× archival/download resolution. Printing keeps the native 300-PPI
+ * 1200×1800 sheet, while the customer gallery retains more source-photo
+ * detail for zooming, sharing, and future reprints.
+ */
+export const DIGITAL_SHEET_4R_WIDTH = 2400;
+export const DIGITAL_SHEET_4R_HEIGHT = 3600;
+
 export interface StripPlacementRect {
   x: number;
   y: number;
@@ -74,11 +82,34 @@ export function computePrintStripRenderSize(
   return { width: leftStrip.width, height: leftStrip.height };
 }
 
+/** Returns the 2× render size for one downloadable/gallery strip. */
+export function computeDigitalStripRenderSize(
+  stripWidth: number,
+  stripHeight: number,
+): { width: number; height: number } {
+  const { leftStrip } = computeDualStrip4RLayout(
+    stripWidth,
+    stripHeight,
+    DIGITAL_SHEET_4R_WIDTH,
+    DIGITAL_SHEET_4R_HEIGHT,
+  );
+  return { width: leftStrip.width, height: leftStrip.height };
+}
+
 /**
  * Composes two identical HD copies of `stripCanvas` onto a 1200×1800px 4R sheet.
  */
-export function composeDualStrip4RCanvas(stripCanvas: HTMLCanvasElement): HTMLCanvasElement {
-  const layout = computeDualStrip4RLayout(stripCanvas.width, stripCanvas.height);
+export function composeDualStrip4RCanvas(
+  stripCanvas: HTMLCanvasElement,
+  sheetWidth = SHEET_4R_WIDTH,
+  sheetHeight = SHEET_4R_HEIGHT,
+): HTMLCanvasElement {
+  const layout = computeDualStrip4RLayout(
+    stripCanvas.width,
+    stripCanvas.height,
+    sheetWidth,
+    sheetHeight,
+  );
 
   const sheet = document.createElement('canvas');
   sheet.width = layout.sheetWidth;
