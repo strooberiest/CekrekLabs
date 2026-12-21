@@ -18,7 +18,7 @@ export const NO_USB_CAMERA: GphotoCameraStatus = {
 };
 
 const MAX_VIEWPORT_LONG_EDGE = 2400;
-const MAX_MIRRORED_ORIGINAL_LONG_EDGE = 3840;
+
 
 export async function fetchGphotoCameraStatus(): Promise<GphotoCameraStatus> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
@@ -185,43 +185,16 @@ export async function captureFullResFromGphoto(
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
-      let originalDataUrl: string;
-      let originalWidth = iw;
-      let originalHeight = ih;
-
-      if (!mirrored) {
-        originalDataUrl = await blobToDataUrl(blob);
-      } else {
-        const origLong = Math.max(iw, ih);
-        const origScale =
-          origLong > MAX_MIRRORED_ORIGINAL_LONG_EDGE
-            ? MAX_MIRRORED_ORIGINAL_LONG_EDGE / origLong
-            : 1;
-        originalWidth = Math.max(1, Math.round(iw * origScale));
-        originalHeight = Math.max(1, Math.round(ih * origScale));
-        const rawCanvas = document.createElement('canvas');
-        rawCanvas.width = originalWidth;
-        rawCanvas.height = originalHeight;
-        const rawCtx = rawCanvas.getContext('2d');
-        if (rawCtx) {
-          rawCtx.imageSmoothingEnabled = true;
-          rawCtx.imageSmoothingQuality = 'high';
-          rawCtx.translate(originalWidth, 0);
-          rawCtx.scale(-1, 1);
-          rawCtx.drawImage(img, 0, 0, originalWidth, originalHeight);
-          originalDataUrl = rawCanvas.toDataURL('image/jpeg', 0.94);
-        } else {
-          originalDataUrl = viewportDataUrl;
-        }
-      }
+      // Preserve the camera file byte-for-byte. The compositor applies mirroring/cropping once.
+      const originalDataUrl = await blobToDataUrl(blob);
 
       return {
         id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         dataUrl: viewportDataUrl,
         originalDataUrl,
         originalMimeType: 'image/jpeg',
-        originalWidth,
-        originalHeight,
+        originalWidth: iw,
+        originalHeight: ih,
         width: outW,
         height: outH,
         mirrored,

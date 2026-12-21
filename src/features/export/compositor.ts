@@ -32,6 +32,11 @@ export function getFilterCss(filterId: PhotoFilterId): string {
   return getFilterCssFallback(filterId);
 }
 
+/** Final exports must decode the untouched upload/camera capture, never the lightweight editor preview. */
+export function getCompositingPhotoSource(photo: CapturedPhoto): string {
+  return photo.originalDataUrl || photo.dataUrl;
+}
+
 export interface DrawRect {
   dx: number;
   dy: number;
@@ -334,7 +339,9 @@ export async function prepareFrameComposer(
     loadImage(frame.src),
     Promise.all(
       frame.slots.map((_, idx) =>
-        photos[idx] ? loadImage(photos[idx].dataUrl) : Promise.resolve(null),
+        photos[idx]
+          ? loadImage(getCompositingPhotoSource(photos[idx]))
+          : Promise.resolve(null),
       ),
     ),
     Promise.all(

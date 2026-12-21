@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeCoverCropRect, getFilterCss } from '../features/export/compositor';
+import {
+  computeCoverCropRect,
+  getCompositingPhotoSource,
+  getFilterCss,
+} from '../features/export/compositor';
 import {
   computeDigitalStripRenderSize,
   computeDualStrip4RLayout,
@@ -64,6 +68,30 @@ describe('Cover-Crop Math & Filter Policy', () => {
     const layout = computeDualStrip4RLayout(213, 638);
     expect(layout.leftStrip).toEqual({ x: 0, y: 0, width: 600, height: 1800 });
     expect(layout.rightStrip).toEqual({ x: 600, y: 0, width: 600, height: 1800 });
+  });
+
+  it('uses the untouched original for final HD compositing and only falls back for legacy photos', () => {
+    const shared = {
+      id: 'photo-1',
+      width: 640,
+      height: 360,
+      mirrored: false,
+      source: 'upload' as const,
+      capturedAt: 1,
+    };
+    expect(
+      getCompositingPhotoSource({
+        ...shared,
+        dataUrl: 'data:image/jpeg;base64,PREVIEW',
+        originalDataUrl: 'data:image/png;base64,ORIGINAL',
+      }),
+    ).toBe('data:image/png;base64,ORIGINAL');
+    expect(
+      getCompositingPhotoSource({
+        ...shared,
+        dataUrl: 'data:image/jpeg;base64,LEGACY',
+      }),
+    ).toBe('data:image/jpeg;base64,LEGACY');
   });
 
   it('renders the downloadable framed photo at 2x while retaining the 300-PPI print sheet', () => {

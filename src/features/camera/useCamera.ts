@@ -413,31 +413,23 @@ export function useCamera(): UseCameraResult {
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
-      // Preserve full-frame uncropped raw original capture directly from the video stream
-      // (single encode, BEFORE any editor crop, filter, adjustment, frame, idol, or sticker).
-      let originalDataUrl = viewportDataUrl;
-      if (sx !== 0 || sy !== 0 || sw !== vw || sh !== vh || mirrored) {
-        const rawCanvas = rawCanvasRef.current ?? document.createElement('canvas');
-        rawCanvasRef.current = rawCanvas;
-        if (rawCanvas.width !== vw) rawCanvas.width = vw;
-        if (rawCanvas.height !== vh) rawCanvas.height = vh;
-        const rawCtx = rawCanvas.getContext('2d');
-        if (rawCtx) {
-          rawCtx.setTransform(1, 0, 0, 1, 0, 0);
-          if (mirrored) {
-            rawCtx.translate(vw, 0);
-            rawCtx.scale(-1, 1);
-          }
-          rawCtx.drawImage(video, 0, 0, vw, vh);
-          originalDataUrl = rawCanvas.toDataURL('image/jpeg', 0.94);
-        }
-      }
+      // Keep a full-frame, lossless, unmirrored source for final compositing. Mirroring is
+      // applied once by the compositor; the JPEG above exists only as a lightweight preview.
+      const rawCanvas = rawCanvasRef.current ?? document.createElement('canvas');
+      rawCanvasRef.current = rawCanvas;
+      if (rawCanvas.width !== vw) rawCanvas.width = vw;
+      if (rawCanvas.height !== vh) rawCanvas.height = vh;
+      const rawCtx = rawCanvas.getContext('2d');
+      if (!rawCtx) return null;
+      rawCtx.setTransform(1, 0, 0, 1, 0, 0);
+      rawCtx.drawImage(video, 0, 0, vw, vh);
+      const originalDataUrl = rawCanvas.toDataURL('image/png');
 
       return {
         id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         dataUrl: viewportDataUrl,
         originalDataUrl,
-        originalMimeType: 'image/jpeg',
+        originalMimeType: 'image/png',
         originalWidth: vw,
         originalHeight: vh,
         width: sw,
