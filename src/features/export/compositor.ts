@@ -15,6 +15,7 @@ import { FILTER_REGISTRY, getFilterCssFallback } from '../filters/registry';
 import { IDOL_BASE_HEIGHT_RATIO, isIdolOverlayActive } from '../idols/utils/poseAssignment';
 import { computeStickerBox } from '../stickers/stickerGeometry';
 import { DEFAULT_CROP } from '../../state/session';
+import { sharpenCanvas } from './sharpen';
 
 export interface FilterDefinition {
   id: PhotoFilterId;
@@ -231,6 +232,8 @@ export interface ComposeOptions {
    */
   targetWidth?: number;
   targetHeight?: number;
+  /** Restores the crispness that photos lose when shrunk into their slot. For final sheets. */
+  sharpenPhotos?: boolean;
   /**
    * Optional solid background matte drawn underneath the strip (e.g. '#FFFFFF' for opaque GIFs).
    */
@@ -315,6 +318,7 @@ export async function prepareFrameComposer(
     targetWidth,
     targetHeight,
     backgroundFill = null,
+    sharpenPhotos = false,
   } = options;
 
   let outW: number;
@@ -489,6 +493,10 @@ export async function prepareFrameComposer(
           }
           slotCtx.drawImage(img, rect.dx, rect.dy, rect.dw, rect.dh);
           slotCtx.restore();
+          // Before the idol and filters, so neither they nor the frame artwork are altered.
+          if (sharpenPhotos && rect.dw < (img.naturalWidth || photo.width)) {
+            sharpenCanvas(slotCtx, sw, sh);
+          }
         }
 
         // Step 3: Draw transparent Idol PNG onto the SAME composite buffer

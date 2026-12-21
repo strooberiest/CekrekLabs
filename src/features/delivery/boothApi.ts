@@ -36,7 +36,6 @@ export interface SubmitPrintPayload {
   digitalPng: string;
   printSheet4RPng: string;
   framedPreview?: PreviewThumbnailResult | null;
-  originals?: OriginalSessionPhotoPayload[];
 }
 
 export interface SubmitPrintResponse {
@@ -66,7 +65,7 @@ export async function submitSilentPrintJob(
       digitalPng: payload.digitalPng,
       printSheet4RPng: payload.printSheet4RPng,
       framedPreview: payload.framedPreview ?? null,
-      originals: payload.originals ?? [],
+      originalsFollow: true,
       idempotencyKey: payload.sessionId,
     }),
   });
@@ -81,6 +80,41 @@ export async function submitSilentPrintJob(
     sessionToken: data.sessionToken,
     session: data.session,
   };
+}
+
+/**
+ * Uploads the untouched captures one by one after the sheet was accepted, so many retakes
+ * can never delay or block printing. A photo that keeps failing is skipped.
+ */
+export async function uploadSessionOriginals(
+  sessionId: string,
+  sessionToken: string | null | undefined,
+  originals: OriginalSessionPhotoPayload[],
+): Promise<{ failed: number }> {
+  const post = async (body: unknown): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+      try {
+        const res = await fetch(`/api/booth/session/${encodeURIComponent(sessionId)}/originals`, {
+          method: 'POST',
+          headers: buildAuthHeaders(sessionToken),
+          body: JSON.stringify(body),
+        });
+        if (res.ok) return true;
+        if (res.status < 500 && res.status !== 408 && res.status !== 429) return false;
+      } catch {
+        // Connection dropped: try again.
+      }
+    }
+    return false;
+  };
+
+  let failed = 0;
+  for (const photo of originals) {
+    if (!(await post({ index: photo.index, photo }))) failed += 1;
+  }
+  await post({ done: true });
+  return { failed };
 }
 
 export async function fetchBoothSessionStatus(

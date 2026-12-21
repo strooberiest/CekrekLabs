@@ -51,7 +51,7 @@ import {
   DIGITAL_SHEET_4R_WIDTH,
 } from '../features/print/layout4R';
 import { getPrintTarget, printSessionSheet } from '../features/print/browserPrint';
-import { submitSilentPrintJob } from '../features/delivery/boothApi';
+import { submitSilentPrintJob, uploadSessionOriginals } from '../features/delivery/boothApi';
 import { stopSessionTimerOnBackend } from '../features/payments/paymentApi';
 import { OVERTIME_PAYMENT_THRESHOLD_SECONDS } from '../features/packages/packages';
 import {
@@ -670,6 +670,7 @@ export const ReviewPage: React.FC = () => {
         targetWidth: digitalStripSize.width,
         targetHeight: digitalStripSize.height,
         centerAndTrim: false,
+        sharpenPhotos: true,
       });
 
       // 2) Preserve a 2× (2400×3600) lossless gallery/download master, while
@@ -694,13 +695,8 @@ export const ReviewPage: React.FC = () => {
       // 3) Store final 4R double-strip HD artwork internally for /complete preview & Private QR Gallery
       setExportResult(digitalBlob, null);
 
-      // 3b) Prepare lightweight preview & untouched original raw captures separately
+      // 3b) Prepare lightweight preview
       const framedPreview = createCanvasPreviewJpeg(digitalSheetCanvas);
-      const originalsPayload = await buildOriginalSessionPhotosPayload(
-        photos,
-        frame.slots.length,
-        captureHistory,
-      );
 
       const activeSessionId = sessionId;
       setPrintJob({
@@ -722,16 +718,26 @@ export const ReviewPage: React.FC = () => {
           digitalPng,
           printSheet4RPng,
           framedPreview,
-          originals: originalsPayload,
         })
           .then((res) => {
             if (useSessionStore.getState().sessionId !== activeSessionId) return;
             if (res.sessionToken) {
               useSessionStore.getState().setSessionToken(res.sessionToken);
             }
+            if (!res.deduplicated) {
+              void buildOriginalSessionPhotosPayload(photos, frame.slots.length, captureHistory)
+                .then((originals) =>
+                  uploadSessionOriginals(activeSessionId, res.sessionToken, originals),
+                )
+                .then(({ failed }) => {
+                  if (failed > 0) console.warn(`[gallery] ${failed} original photo(s) not uploaded.`);
+                })
+                .catch((err) => console.warn('[gallery] Original photos not uploaded:', err));
+            }
             if (getPrintTarget() === 'browser') {
               // Only after the server accepted the session, so unpaid sessions never print.
-              void printSessionSheet(activeSessionId, printSheet4RPng, (partial) => {
+              // Print the 600-PPI sheet: at 300 PPI faces in small slots lose their detail.
+              void printSessionSheet(activeSessionId, digitalPng, (partial) => {
                 if (useSessionStore.getState().sessionId !== activeSessionId) return;
                 useSessionStore.getState().setPrintJob(partial);
               });

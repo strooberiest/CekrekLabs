@@ -104,6 +104,55 @@ describe('Booth Service HD MP4 Live Photo Endpoints & Session Isolation', () => 
     }
   });
 
+  it('accepts original photos one by one after printing and then completes the gallery', async () => {
+    process.env.BOOTH_PRINT_MODE = 'simulate';
+    const sessionId = `bp-originals-${Date.now()}`;
+    createdSessionIds.push(sessionId);
+    const pngB64 = `data:image/png;base64,${makeTinyPng(64, 64).toString('base64')}`;
+    const url = `/api/booth/session/${sessionId}/originals`;
+    const printRes = await invokeBoothApi('POST', '/api/booth/print', {
+      sessionId,
+      frameName: 'Originals Test',
+      digitalPng: pngB64,
+      printSheet4RPng: pngB64,
+      originalsFollow: true,
+    });
+    expect(printRes.statusCode).toBe(202);
+    expect(printRes.json.session.gifStatus).toBe('encoding');
+    const auth = { 'x-booth-session-token': printRes.json.sessionToken };
+    const photo = { dataUrl: pngB64, previewDataUrl: pngB64, status: 'accepted', slotIndex: 0 };
+
+    const denied = await invokeBoothApi('POST', url, { index: 1, photo }, {
+      'x-booth-session-token': 'wrong-customer-token',
+    });
+    expect(denied.statusCode).toBe(401);
+    for (const index of [0, 17, '../1']) {
+      expect((await invokeBoothApi('POST', url, { index, photo }, auth)).statusCode).toBe(400);
+    }
+    const notImage = { dataUrl: 'data:image/png;base64,AAAA' };
+    expect((await invokeBoothApi('POST', url, { index: 1, photo: notImage }, auth)).statusCode).toBe(400);
+
+    // Photo 1 is sent twice, as after a dropped connection.
+    for (const index of [1, 2, 1]) {
+      expect((await invokeBoothApi('POST', url, { index, photo }, auth)).statusCode).toBe(200);
+    }
+    expect((await invokeBoothApi('POST', url, { done: true }, auth)).statusCode).toBe(200);
+
+    const originalsDir = path.resolve('.booth-runtime', 'sessions', sessionId, 'originals');
+    expect(fs.readdirSync(originalsDir)).toHaveLength(2);
+    const status = await invokeBoothApi('GET', `/api/booth/session/${sessionId}`, null, auth);
+    // The framed sheet and both originals; the GIF joins once it is encoded.
+    expect(status.json.session.gallery.assetCount).toBeGreaterThanOrEqual(3);
+    await expect
+      .poll(
+        async () =>
+          (await invokeBoothApi('GET', `/api/booth/session/${sessionId}`, null, auth)).json.session
+            .gifStatus,
+        { timeout: 15000 },
+      )
+      .not.toBe('encoding');
+  }, 20000);
+
   it('enforces session token isolation, rejects legacy /gif endpoint with 404, and encodes BOTH cekreklabs-live-raw.mp4 and cekreklabs-live-framed.mp4 via local FFmpeg', async () => {
     const ffmpeg = await checkFfmpegAvailable();
     if (!ffmpeg.available) return;

@@ -515,6 +515,99 @@ retentionTimer.unref?.();
 // HTTP REQUEST HANDLER (Mounted in Vite middleware OR standalone server)
 // ============================================================================
 
+const MAX_ORIGINALS = 16;
+/** Without a new original for this long, the session continues with the ones it has. */
+const ORIGINALS_IDLE_MS = 3 * 60 * 1000;
+const originalsTimers = new Map();
+
+/** Stores one untouched capture and its lightweight preview; null when it is not an image. */
+function saveOriginalPhoto(sessionDir, item, shotIndex) {
+  if (!item || typeof item.dataUrl !== 'string') return null;
+  const rawBuf = Buffer.from(stripDataUrlPrefix(item.dataUrl), 'base64');
+  const mimeType = detectImageMimeFromBuffer(rawBuf);
+  if (!mimeType) return null;
+
+  const originalsDir = path.join(sessionDir, 'originals');
+  const previewsDir = path.join(sessionDir, 'previews');
+  fs.mkdirSync(originalsDir, { recursive: true });
+  fs.mkdirSync(previewsDir, { recursive: true });
+  const filename = buildOriginalFilename(shotIndex, mimeType);
+  fs.writeFileSync(path.join(originalsDir, filename), rawBuf);
+
+  let previewFile = null;
+  let previewMime = null;
+  if (typeof item.previewDataUrl === 'string') {
+    const previewBuf = Buffer.from(stripDataUrlPrefix(item.previewDataUrl), 'base64');
+    previewMime = detectImageMimeFromBuffer(previewBuf);
+    if (previewMime) {
+      previewFile = `original-${String(shotIndex).padStart(2, '0')}-preview.${mimeTypeToExtension(previewMime)}`;
+      fs.writeFileSync(path.join(previewsDir, previewFile), previewBuf);
+    }
+  }
+
+  return {
+    index: shotIndex,
+    status: typeof item.status === 'string' ? item.status : 'accepted',
+    slotIndex: typeof item.slotIndex === 'number' ? item.slotIndex : shotIndex - 1,
+    filename,
+    mimeType,
+    size: rawBuf.length,
+    width: Number(item.width) || 0,
+    height: Number(item.height) || 0,
+    previewFile,
+    previewMime,
+  };
+}
+
+function refreshSessionGallery(record) {
+  createOrRefreshGalleryForSession({
+    sessionId: record.sessionId,
+    frameName: record.frameName,
+    paymentOrderId: record.paymentOrderId,
+  });
+}
+
+/** Builds the looping GIF in the background from the accepted poses, or all when none are. */
+function startSessionGif(record) {
+  const accepted = record.originals.filter((o) => o.status === 'accepted');
+  const inputs = (accepted.length > 0 ? accepted : record.originals).map((o) =>
+    path.join(getSessionDir(record.sessionId), 'originals', o.filename),
+  );
+  if (inputs.length === 0) {
+    record.gifStatus = 'idle';
+    persistSession(record);
+    return;
+  }
+  void generateAnimatedGifForSession(record.sessionId, inputs)
+    .then((gifPath) => {
+      record.gifStatus = gifPath ? 'ready' : 'error';
+      persistSession(record);
+      refreshSessionGallery(record);
+    })
+    .catch(() => {
+      record.gifStatus = 'error';
+      persistSession(record);
+    });
+}
+
+function finishOriginals(record) {
+  clearTimeout(originalsTimers.get(record.sessionId));
+  originalsTimers.delete(record.sessionId);
+  if (!record.originalsPending) return;
+  record.originalsPending = false;
+  persistSession(record);
+  refreshSessionGallery(record);
+  startSessionGif(record);
+}
+
+/** The booth may be closed halfway through the upload; never wait for it forever. */
+function waitForOriginals(record) {
+  clearTimeout(originalsTimers.get(record.sessionId));
+  const timer = setTimeout(() => finishOriginals(record), ORIGINALS_IDLE_MS);
+  timer.unref?.();
+  originalsTimers.set(record.sessionId, timer);
+}
+
 function readJsonBody(req, maxBytes = 40 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -678,52 +771,15 @@ export async function handleBoothApiRequest(req, res) {
         }
       }
 
-      // Store untouched original raw captures & their lightweight previews in isolated session folders
+      // Older clients send the untouched originals along; current ones upload them afterwards.
       const savedOriginals = [];
-      if (Array.isArray(body.originals) && body.originals.length > 0) {
-        const originalsDir = path.join(dir, 'originals');
-        const previewsDir = path.join(dir, 'previews');
-        fs.mkdirSync(originalsDir, { recursive: true });
-        fs.mkdirSync(previewsDir, { recursive: true });
-
-        const maxOriginals = 16;
-        for (let i = 0; i < Math.min(body.originals.length, maxOriginals); i++) {
-          const item = body.originals[i];
-          if (!item || typeof item.dataUrl !== 'string') continue;
-          const rawBuf = Buffer.from(stripDataUrlPrefix(item.dataUrl), 'base64');
-          const rawMime = detectImageMimeFromBuffer(rawBuf);
-          if (!rawMime) continue;
-
-          const shotIndex = i + 1;
-          const filename = buildOriginalFilename(shotIndex, rawMime);
-          fs.writeFileSync(path.join(originalsDir, filename), rawBuf);
-
-          let previewFile = null;
-          let previewMime = null;
-          if (typeof item.previewDataUrl === 'string') {
-            const pBuf = Buffer.from(stripDataUrlPrefix(item.previewDataUrl), 'base64');
-            const pMime = detectImageMimeFromBuffer(pBuf);
-            if (pMime) {
-              previewMime = pMime;
-              previewFile = `original-${String(shotIndex).padStart(2, '0')}-preview.${mimeTypeToExtension(pMime)}`;
-              fs.writeFileSync(path.join(previewsDir, previewFile), pBuf);
-            }
-          }
-
-          savedOriginals.push({
-            index: shotIndex,
-            status: typeof item.status === 'string' ? item.status : 'accepted',
-            slotIndex: typeof item.slotIndex === 'number' ? item.slotIndex : i,
-            filename,
-            mimeType: rawMime,
-            size: rawBuf.length,
-            width: Number(item.width) || 0,
-            height: Number(item.height) || 0,
-            previewFile,
-            previewMime,
-          });
-        }
+      if (Array.isArray(body.originals)) {
+        body.originals.slice(0, MAX_ORIGINALS).forEach((item, i) => {
+          const saved = saveOriginalPhoto(dir, item, i + 1);
+          if (saved) savedOriginals.push(saved);
+        });
       }
+      const originalsFollow = body.originalsFollow === true;
 
       // Mint per-session authorization token (stored only as SHA-256 hash on disk)
       const sessionToken = crypto.randomBytes(32).toString('hex');
@@ -735,7 +791,8 @@ export async function handleBoothApiRequest(req, res) {
         frameName: typeof body.frameName === 'string' ? body.frameName : 'CekrekLabs Strip',
         framedPreview: framedPreviewMeta,
         originals: savedOriginals,
-        gifStatus: savedOriginals.length > 0 ? 'encoding' : 'idle',
+        gifStatus: originalsFollow || savedOriginals.length > 0 ? 'encoding' : 'idle',
+        originalsPending: originalsFollow,
         createdAt: now,
         customerClosed: false,
         customerClosedAt: null,
@@ -812,29 +869,10 @@ export async function handleBoothApiRequest(req, res) {
         paymentOrderId: record.paymentOrderId,
       });
 
-      // Generate looping Animated GIF in background from confirmed (accepted) pose photos
-      const acceptedFiles = savedOriginals
-        .filter((o) => o.status === 'accepted')
-        .map((o) => path.join(dir, 'originals', o.filename));
-      const gifInputs =
-        acceptedFiles.length > 0
-          ? acceptedFiles
-          : savedOriginals.map((o) => path.join(dir, 'originals', o.filename));
-      if (gifInputs.length > 0) {
-        void generateAnimatedGifForSession(sessionId, gifInputs)
-          .then((gifPath) => {
-            record.gifStatus = gifPath ? 'ready' : 'error';
-            persistSession(record);
-            createOrRefreshGalleryForSession({
-              sessionId,
-              frameName: record.frameName,
-              paymentOrderId: record.paymentOrderId,
-            });
-          })
-          .catch(() => {
-            record.gifStatus = 'error';
-            persistSession(record);
-          });
+      if (originalsFollow) {
+        waitForOriginals(record);
+      } else {
+        startSessionGif(record);
       }
 
       // Fire background silent printing immediately without blocking response
@@ -845,6 +883,47 @@ export async function handleBoothApiRequest(req, res) {
         sessionToken,
         session: toPublicSessionState(record),
       });
+      return true;
+    }
+
+    // POST /api/booth/session/:id/originals — One untouched capture per request, after printing started.
+    // `{ index, photo }` stores one; `{ done: true }` completes the gallery and starts the GIF.
+    const sessionOriginalsMatch = /^\/api\/booth\/session\/([a-zA-Z0-9_-]+)\/originals$/.exec(pathname);
+    if (req.method === 'POST' && sessionOriginalsMatch) {
+      const sessionId = sanitizeSessionId(sessionOriginalsMatch[1]);
+      const record = sessionId ? loadSession(sessionId) : null;
+      if (!record) {
+        sendJson(res, 404, { error: 'Session not found or expired.' });
+        return true;
+      }
+      if (!verifySessionToken(record, getHeaderSessionToken(req))) {
+        sendJson(res, 401, { error: 'Unauthorized session token.' });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      if (body.done === true) {
+        finishOriginals(record);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+      if (!Number.isInteger(body.index) || body.index < 1 || body.index > MAX_ORIGINALS) {
+        sendJson(res, 400, { error: 'Invalid photo index.' });
+        return true;
+      }
+      const saved = saveOriginalPhoto(getSessionDir(sessionId), body.photo, body.index);
+      if (!saved) {
+        sendJson(res, 400, { error: 'Valid photo is required.' });
+        return true;
+      }
+      // A repeated upload replaces the first one.
+      record.originals = [...record.originals.filter((o) => o.index !== saved.index), saved].sort(
+        (a, b) => a.index - b.index,
+      );
+      record.emailJob.originalCount = record.originals.length;
+      persistSession(record);
+      if (record.originalsPending) waitForOriginals(record);
+      else refreshSessionGallery(record);
+      sendJson(res, 200, { ok: true });
       return true;
     }
 
