@@ -361,7 +361,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(res.text).not.toContain('BOOTH_OPERATOR_PIN');
   });
 
-  it('seeds built-ins once as managed records, permits Super Admin PUTs, and syncs only active managed rows', async () => {
+  it('keeps Admin Frame Art authoritative, seeds sticker/idol managed records once, and syncs only active rows', async () => {
     await createAdminUser({
       username: 'managed_owner',
       password: 'OwnerStrongPassword!99',
@@ -383,19 +383,17 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     const frames = framesRes.json().frames;
     const stickers = stickersRes.json().stickers;
     const idols = idolsRes.json().idols;
-    expect(frames.length).toBeGreaterThan(0);
+    expect(frames).toEqual([]);
     expect(stickers.length).toBeGreaterThan(0);
     expect(idols.length).toBeGreaterThan(0);
-    for (const items of [frames, stickers, idols]) {
+    for (const items of [stickers, idols]) {
       expect(items.every((item) => item.origin === 'managed')).toBe(true);
       expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
     }
 
-    const managedFrame = frames[0];
     const managedSticker = stickers[0];
     const managedIdol = idols[0];
     for (const [route, body] of [
-      [`/api/admin/frames/${managedFrame.id}`, { name: 'Frame Terkelola', isActive: false }],
       [`/api/admin/stickers/${managedSticker.id}`, { name: 'Stiker Terkelola', isActive: false }],
       [`/api/admin/idols/${managedIdol.id}`, { name: 'Idol Terkelola', isActive: false }],
     ]) {
@@ -404,11 +402,9 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     }
 
     const afterUpdate = await dispatchHttp(adminServer, { method: 'GET', url: '/api/admin/frames', headers: { cookie } });
-    expect(afterUpdate.json().frames.find((item) => item.id === managedFrame.id)).toMatchObject({
-      origin: 'managed', name: 'Frame Terkelola', isActive: false,
-    });
+    expect(afterUpdate.json().frames).toEqual([]);
     const sync = await dispatchHttp(adminServer, { method: 'GET', url: '/api/catalog/sync' });
-    expect(sync.json().customFrames.some((item) => item.id === managedFrame.id)).toBe(false);
+    expect(sync.json().customFrames).toEqual([]);
     expect(sync.json().customStickers.some((item) => item.id === managedSticker.id)).toBe(false);
     expect(sync.json().customIdols.some((item) => item.id === managedIdol.id)).toBe(false);
   });

@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
-import { getBuiltinFrames, getBuiltinIdols, getBuiltinStickers } from './builtinCatalog.mjs';
+import { getBuiltinIdols, getBuiltinStickers } from './builtinCatalog.mjs';
 import { loadServerEnv } from './envLoader.mjs';
 
 loadServerEnv(false);
@@ -177,49 +177,13 @@ async function getSqlJs() {
 }
 
 /**
- * Make shipped catalog assets first-class managed records. Stable `builtin-*`
- * IDs let the existing PUT endpoints update them without a parallel path.
- * Conflict handling deliberately preserves Super Admin changes on later boots.
+ * Make shipped sticker/idol assets first-class managed records. Admin Frame Art
+ * is authoritative for frames, so bundled frontend frames are never inserted
+ * into the production catalog during startup.
  */
 function seedManagedBuiltinCatalog(db) {
   const now = Date.now();
   let didMutate = false;
-
-  const findId = (table, id) => {
-    const stmt = db.prepare(`SELECT id FROM ${table} WHERE id = ?`);
-    try {
-      stmt.bind([id]);
-      return stmt.step() ? stmt.getAsObject() : null;
-    } finally {
-      stmt.free();
-    }
-  };
-
-  const migrateLegacyFrameId = (frame) => {
-    const legacyId = frame.id.replace(/^builtin-frame-/, '');
-    const legacy = findId('custom_frames', legacyId);
-    if (!legacy) return;
-    const managed = findId('custom_frames', frame.id);
-    if (managed) {
-      // Remove only obsolete duplicate metadata; never remove any asset file.
-      db.run('DELETE FROM custom_frames WHERE id = ?', [legacyId]);
-    } else {
-      db.run('UPDATE custom_frames SET id = ? WHERE id = ?', [frame.id, legacyId]);
-    }
-    didMutate = true;
-  };
-
-  for (const frame of getBuiltinFrames()) {
-    migrateLegacyFrameId(frame);
-    db.run(
-      `INSERT INTO custom_frames
-       (id, name, category, file_path, public_url, width, height, print_size_preset, dpi, slots_json, sort_order, is_active, is_featured, version, created_at, updated_at)
-       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO NOTHING`,
-      [frame.id, frame.name, frame.category, frame.publicUrl, frame.width, frame.height, frame.printSizePreset, frame.dpi, JSON.stringify(frame.slots), frame.sortOrder, frame.isActive ? 1 : 0, frame.isFeatured ? 1 : 0, frame.version, now, now],
-    );
-    didMutate = true;
-  }
 
   for (const sticker of getBuiltinStickers()) {
     db.run(
@@ -475,96 +439,8 @@ function runSchemaMigrations(db) {
     // ignore seed error
   }
 
-  // One-time seed of all built-in frames from src/data/frames.json (bingkai v2)
-  // so /admin/frames shows and manages the full frame catalog immediately.
-  try {
-    const frameSeedStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'builtin_frames_v2_seeded'`);
-    const alreadySeededFrames = frameSeedStmt.step();
-    frameSeedStmt.free();
-    if (!alreadySeededFrames) {
-      const manifestPath = path.resolve(ROOT_DIR, 'src', 'data', 'frames.json');
-      if (fs.existsSync(manifestPath)) {
-        const parsedFrames = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (Array.isArray(parsedFrames) && parsedFrames.length > 0) {
-          const now = Date.now();
-          // Remove any legacy built-in frame entries (those pointing to /frames/...) before seeding v2
-          db.run(`DELETE FROM custom_frames WHERE public_url LIKE '/frames/%'`);
-          parsedFrames.forEach((frame, idx) => {
-            if (!frame || !frame.id || !frame.src || !Array.isArray(frame.slots)) return;
-            const w = Math.max(1, Number(frame.width) || 664);
-            const h = Math.max(1, Number(frame.height) || 1992);
-            const normalizedSlots = frame.slots.map((s, sIdx) => ({
-              id: `slot-${sIdx + 1}`,
-              order: sIdx + 1,
-              x: Number(Math.max(0, Math.min(1, Number(s.x) / w)).toFixed(4)),
-              y: Number(Math.max(0, Math.min(1, Number(s.y) / h)).toFixed(4)),
-              width: Number(Math.max(0.05, Math.min(1, Number(s.width) / w)).toFixed(4)),
-              height: Number(Math.max(0.05, Math.min(1, Number(s.height) / h)).toFixed(4)),
-              rotation: 0,
-              cropMode: 'cover',
-              maskShape: 'rect',
-              layer: 'under',
-            }));
-            db.run(
-              `INSERT OR REPLACE INTO custom_frames
-               (id, name, category, file_path, public_url, width, height, print_size_preset, dpi, slots_json, sort_order, is_active, is_featured, version, created_at, updated_at)
-               VALUES (?, ?, ?, '', ?, ?, ?, '2x6', 300, ?, ?, 1, ?, 1, ?, ?)`,
-              [
-                String(frame.id),
-                String(frame.name || frame.id),
-                String(frame.category || 'Basic'),
-                String(frame.src),
-                w,
-                h,
-                JSON.stringify(normalizedSlots),
-                idx,
-                frame.isFeatured ? 1 : 0,
-                now,
-                now,
-              ],
-            );
-          });
-          db.run(
-            `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('builtin_frames_v2_seeded', 'true', ?, 'system')`,
-            [now],
-          );
-          didMutate = true;
-        }
-      }
-    }
-  } catch {
-    // ignore built-in frame seed error
-  }
-
-  // One-time sync of featured flags & sort_order from src/data/frames.json (UNMUH + 1 per Prodi + category featured)
-  try {
-    const featStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'featured_frames_v2_seeded'`);
-    const alreadyFeatured = featStmt.step();
-    featStmt.free();
-    if (!alreadyFeatured) {
-      const manifestPath = path.resolve(ROOT_DIR, 'src', 'data', 'frames.json');
-      if (fs.existsSync(manifestPath)) {
-        const parsedFrames = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (Array.isArray(parsedFrames) && parsedFrames.length > 0) {
-          const now = Date.now();
-          parsedFrames.forEach((frame, idx) => {
-            if (!frame || !frame.id) return;
-            db.run(
-              `UPDATE custom_frames SET is_featured = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
-              [frame.isFeatured ? 1 : 0, idx, now, String(frame.id)],
-            );
-          });
-          db.run(
-            `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('featured_frames_v2_seeded', 'true', ?, 'system')`,
-            [now],
-          );
-          didMutate = true;
-        }
-      }
-    }
-  } catch {
-    // ignore featured frame seed error
-  }
+  // Frames are intentionally not seeded or synchronized from the bundled
+  // frontend manifest. Admin Frame Art is the only catalog authority.
 
   // Repeatable managed-catalog migration: later releases can add assets while
   // existing Super Admin edits remain intact.

@@ -107,6 +107,10 @@ describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Managemen
 
     // Verify password is stored as bcrypt hash, never plaintext
     const db = await getAdminDb();
+    expect(
+      db.get('SELECT COUNT(*) AS cnt FROM custom_frames').cnt,
+      'Admin Frame Art must not be repopulated from the bundled frontend manifest',
+    ).toBe(0);
     const rawUserRow = db.get('SELECT password_hash FROM admin_users WHERE username = ?', [
       'superadmin',
     ]);
