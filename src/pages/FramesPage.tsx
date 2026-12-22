@@ -47,7 +47,7 @@ export const FramesPage: React.FC = () => {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [search, setSearch] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [catalogTick, setCatalogTick] = useState(0);
+  const [catalogFrames, setCatalogFrames] = useState(() => [...FRAME_MANIFEST]);
 
   // Sync admin-published custom frames from `/api/catalog/sync`
   useEffect(() => {
@@ -55,28 +55,26 @@ export const FramesPage: React.FC = () => {
     void fetchCatalogSync().then((synced) => {
       if (!active || !synced?.customFrames) return;
       registerSyncedCustomFrames(synced.customFrames);
-      setCatalogTick((t) => t + 1);
+      setCatalogFrames([...FRAME_MANIFEST]);
     });
     return () => {
       active = false;
     };
   }, []);
 
-  void catalogTick;
-
   useEffect(() => {
     setPhase('browsing');
     const highlight = searchParams.get('highlight');
-    if (highlight && FRAME_MANIFEST.some((f) => f.id === highlight)) {
+    if (highlight && catalogFrames.some((f) => f.id === highlight)) {
       setPreviewId(highlight);
     }
-  }, [setPhase, searchParams]);
+  }, [catalogFrames, setPhase, searchParams]);
 
-  const slotCounts = useMemo(() => getAvailableSlotCounts(), []);
+  const slotCounts = useMemo(() => getAvailableSlotCounts(catalogFrames), [catalogFrames]);
 
   const filteredFrames = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = FRAME_MANIFEST.filter((frame) => {
+    const list = catalogFrames.filter((frame) => {
       if (activeCategory && frame.category.toLowerCase() !== activeCategory.toLowerCase()) {
         return false;
       }
@@ -106,7 +104,7 @@ export const FramesPage: React.FC = () => {
       const fb = b.isFeatured ? 0 : 1;
       return fa - fb;
     });
-  }, [activeCategory, activeSubcategory, slotFilter, onlyFavorites, favoriteFrameIds, search, catalogTick]);
+  }, [activeCategory, activeSubcategory, slotFilter, onlyFavorites, favoriteFrameIds, search, catalogFrames]);
 
   useEffect(() => {
     if (previewId && !filteredFrames.some((f) => f.id === previewId)) {

@@ -17,6 +17,16 @@ import {
   type AdminUser,
 } from '../../features/admin/adminApi';
 
+const DEFAULT_FRAME_CATEGORIES = [
+  'Aesthetic',
+  'Basic',
+  'Campus',
+  'Character',
+  'Graduation',
+  'Polkadots',
+  'Lainnya',
+] as const;
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -35,6 +45,8 @@ export const AdminFramesPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [uploading, setUploading] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState<string>('Lainnya');
+  const [savingCategoryId, setSavingCategoryId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
@@ -76,7 +88,7 @@ export const AdminFramesPage: React.FC = () => {
         const cleanName = file.name.replace(/\.png$/i, '');
         await adminApi.createFrame({
           name: cleanName,
-          category: 'Custom',
+          category: uploadCategory,
           filename: file.name,
           imageDataUrl: dataUrl,
           printSizePreset: '4x6',
@@ -88,6 +100,20 @@ export const AdminFramesPage: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Gagal upload bingkai PNG.');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleCategoryChange = async (frame: AdminCustomFrame, category: string) => {
+    if (!isSuperAdmin || !category || category === frame.category) return;
+    setSavingCategoryId(frame.id);
+    setError(null);
+    try {
+      await adminApi.updateFrame(frame.id, { category });
+      await loadFrames();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengubah kategori bingkai.');
+    } finally {
+      setSavingCategoryId(null);
     }
   };
 
@@ -151,7 +177,10 @@ export const AdminFramesPage: React.FC = () => {
     });
   };
 
-  const categories = ['ALL', ...Array.from(new Set(frames.map((f) => f.category)))];
+  const editableCategories = Array.from(
+    new Set([...DEFAULT_FRAME_CATEGORIES, ...frames.map((frame) => frame.category).filter(Boolean)]),
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+  const categories = ['ALL', ...editableCategories];
   const filtered = frames.filter((f) => {
     if (categoryFilter !== 'ALL' && f.category !== categoryFilter) return false;
     if (search.trim() && !f.name.toLowerCase().includes(search.toLowerCase())) return false;
@@ -207,16 +236,32 @@ export const AdminFramesPage: React.FC = () => {
           <p className="mt-0.5 text-xs text-slate-500">
             Format PNG asli 300 DPI · Transparansi dipertahankan penuh
           </p>
-          <label className="mt-3 cursor-pointer bg-[#F4C521] px-4 py-2 text-xs font-black text-[#0B2540] hover:bg-[#FFD233]">
-            Pilih File PNG
-            <input
-              type="file"
-              accept="image/png"
-              multiple
-              className="hidden"
-              onChange={(e) => void handleFilesUpload(e.target.files)}
-            />
-          </label>
+          <div className="mt-3 flex flex-wrap items-end justify-center gap-2">
+            <label className="text-left text-[11px] font-bold text-slate-600">
+              Kategori frame yang di-upload
+              <select
+                value={uploadCategory}
+                onChange={(e) => setUploadCategory(e.target.value)}
+                className="mt-1 block border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B2540]"
+              >
+                {editableCategories.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="cursor-pointer bg-[#F4C521] px-4 py-2 text-xs font-black text-[#0B2540] hover:bg-[#FFD233]">
+              Pilih File PNG
+              <input
+                type="file"
+                accept="image/png"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleFilesUpload(e.target.files)}
+              />
+            </label>
+          </div>
         </div>
       )}
 
@@ -280,6 +325,23 @@ export const AdminFramesPage: React.FC = () => {
                 <div className="mt-0.5 text-[11px] text-slate-500">
                   {f.category} · {f.slots.length} slot · {f.printSizePreset} ({f.dpi} DPI)
                 </div>
+                {isSuperAdmin && (
+                  <label className="mt-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                    Masuk kategori
+                    <select
+                      value={f.category}
+                      disabled={savingCategoryId === f.id}
+                      onChange={(e) => void handleCategoryChange(f, e.target.value)}
+                      className="mt-1 w-full border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold normal-case tracking-normal text-[#0B2540] disabled:opacity-60"
+                    >
+                      {editableCategories.map((category) => (
+                        <option key={category} value={category}>
+                          {category}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <span className="mt-1 inline-block text-[10px] font-bold text-slate-500">
                   {f.origin === 'managed' ? 'Katalog bawaan · terkelola' : 'Asset terkelola'}
                 </span>
@@ -442,12 +504,18 @@ export const AdminFramesPage: React.FC = () => {
                     <label className="font-bold text-slate-600">Kategori</label>
                     <input
                       type="text"
+                      list="frame-category-options"
                       value={editingFrame.category}
                       onChange={(e) =>
                         setEditingFrame({ ...editingFrame, category: e.target.value })
                       }
                       className="mt-1 w-full border border-slate-300 px-2.5 py-1.5"
                     />
+                    <datalist id="frame-category-options">
+                      {editableCategories.map((category) => (
+                        <option key={category} value={category} />
+                      ))}
+                    </datalist>
                   </div>
                   <div>
                     <label className="font-bold text-slate-600">Preset Ukuran</label>

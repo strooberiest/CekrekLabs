@@ -113,40 +113,51 @@ const BUILTIN_BY_ID = new Map(validated.valid.map((f) => [f.id, f]));
 
 export const FRAME_MANIFEST: FrameManifestItem[] = [...validated.valid];
 export const FRAME_MANIFEST_ERRORS: string[] = validated.errors;
+export const FRAME_CATALOG_UPDATED_EVENT = 'cekreklabs:frame-catalog-updated';
 
-/**
- * Merges active admin-published frames from `/api/catalog/sync` into
- * `FRAME_MANIFEST` in-place without duplicates so `/frames`, `/booth`, `/review`,
- * and `compositor.ts` immediately reflect admin uploads, slot edits, renames,
- * and active/inactive toggles.
- */
-export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): number {
-  if (!Array.isArray(customFrames) || customFrames.length === 0) return FRAME_MANIFEST.length;
+/** Convert the active Admin Frame Art rows into the customer-facing manifest. */
+export function buildAdminFrameManifest(customFrames: SyncedCustomFrame[]): FrameManifestItem[] {
+  if (!Array.isArray(customFrames)) return [];
 
-  const isAuthoritativeCatalog = customFrames.some(
-    (cf) => typeof cf?.publicUrl === 'string' && cf.publicUrl.startsWith('/frames/'),
-  );
+  const nextItems: FrameManifestItem[] = [];
+  const seen = new Set<string>();
 
-  const toManifestItem = (cf: SyncedCustomFrame): FrameManifestItem | null => {
-    if (!cf || !cf.id || !cf.publicUrl || !Array.isArray(cf.slots) || cf.slots.length === 0) {
-      return null;
+  for (const cf of customFrames) {
+    if (
+      !cf ||
+      !cf.id ||
+      !cf.publicUrl ||
+      !Array.isArray(cf.slots) ||
+      cf.slots.length === 0 ||
+      seen.has(cf.id)
+    ) {
+      continue;
     }
+
     const builtin = BUILTIN_BY_ID.get(cf.id);
     const w = Math.max(200, Number(cf.width) || builtin?.width || 1200);
     const h = Math.max(200, Number(cf.height) || builtin?.height || 1800);
     const sortedSlots = [...cf.slots].sort((a, b) => (a.order || 0) - (b.order || 0));
-    const pixelSlots: FrameSlot[] = sortedSlots.map((s) => ({
-      x: Math.round(Math.max(0, Math.min(1, Number(s.x) || 0)) * w),
-      y: Math.round(Math.max(0, Math.min(1, Number(s.y) || 0)) * h),
-      width: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.width) || 0.8)) * w)),
-      height: Math.max(10, Math.round(Math.max(0.05, Math.min(1, Number(s.height) || 0.25)) * h)),
+    const pixelSlots: FrameSlot[] = sortedSlots.map((slot) => ({
+      x: Math.round(Math.max(0, Math.min(1, Number(slot.x) || 0)) * w),
+      y: Math.round(Math.max(0, Math.min(1, Number(slot.y) || 0)) * h),
+      width: Math.max(
+        10,
+        Math.round(Math.max(0.05, Math.min(1, Number(slot.width) || 0.8)) * w),
+      ),
+      height: Math.max(
+        10,
+        Math.round(Math.max(0.05, Math.min(1, Number(slot.height) || 0.25)) * h),
+      ),
     }));
-    return {
+
+    seen.add(cf.id);
+    nextItems.push({
       ...(builtin ?? {}),
       id: cf.id,
       name: cf.name,
-      category: cf.category || builtin?.category || 'Custom',
-      subcategory: builtin?.subcategory || 'Admin',
+      category: cf.category || builtin?.category || 'Lainnya',
+      subcategory: builtin?.subcategory,
       isFeatured: Boolean(cf.isFeatured),
       src: cf.publicUrl,
       thumbnail: cf.publicUrl,
@@ -155,39 +166,24 @@ export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): n
       slotCount: pixelSlots.length,
       slots: pixelSlots,
       slotRenderMode: builtin?.slotRenderMode || 'underlay',
-    };
-  };
-
-  if (isAuthoritativeCatalog) {
-    const nextItems: FrameManifestItem[] = [];
-    const seen = new Set<string>();
-    for (const cf of customFrames) {
-      const item = toManifestItem(cf);
-      if (item && !seen.has(item.id)) {
-        seen.add(item.id);
-        nextItems.push(item);
-      }
-    }
-    if (nextItems.length > 0) {
-      FRAME_MANIFEST.splice(0, FRAME_MANIFEST.length, ...nextItems);
-    }
-    return FRAME_MANIFEST.length;
+    });
   }
 
-  // Legacy mode (only uploaded custom frames in DB): keep built-ins + prepend uploaded frames
-  const nextBuiltins = validated.valid.map((f) => ({ ...f }));
-  const customItems: FrameManifestItem[] = [];
-  for (const cf of customFrames) {
-    const item = toManifestItem(cf);
-    if (!item) continue;
-    const existingIdx = nextBuiltins.findIndex((b) => b.id === item.id);
-    if (existingIdx >= 0) {
-      nextBuiltins[existingIdx] = item;
-    } else {
-      customItems.push(item);
-    }
+  return nextItems;
+}
+
+/**
+ * Makes Admin Frame Art authoritative after `/api/catalog/sync` succeeds.
+ * Bundled frames remain only as an offline startup fallback; they are replaced,
+ * not appended, including when Admin intentionally publishes zero active frames.
+ */
+export function registerSyncedCustomFrames(customFrames: SyncedCustomFrame[]): number {
+  if (!Array.isArray(customFrames)) return FRAME_MANIFEST.length;
+  const nextItems = buildAdminFrameManifest(customFrames);
+  FRAME_MANIFEST.splice(0, FRAME_MANIFEST.length, ...nextItems);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(FRAME_CATALOG_UPDATED_EVENT));
   }
-  FRAME_MANIFEST.splice(0, FRAME_MANIFEST.length, ...customItems, ...nextBuiltins);
   return FRAME_MANIFEST.length;
 }
 

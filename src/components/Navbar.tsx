@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Menu, X } from 'lucide-react';
 import { BrickButton, BrickCategoryButton, type BrickTone } from './brick-system';
-import { FRAME_MANIFEST, getCategoryTree } from '../features/frames/manifest';
+import {
+  FRAME_CATALOG_UPDATED_EVENT,
+  FRAME_MANIFEST,
+  getCategoryTree,
+} from '../features/frames/manifest';
 import { getCategoryLabel, id } from '../i18n';
 
 const CATEGORY_TONES: Record<string, BrickTone> = {
@@ -30,8 +34,7 @@ export const Navbar: React.FC = () => {
 
   const [megaOpen, setMegaOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  const categoryTree = useMemo(() => getCategoryTree(FRAME_MANIFEST), []);
+  const [categoryTree, setCategoryTree] = useState(() => getCategoryTree(FRAME_MANIFEST));
   const urlCategory = searchParams.get('category');
   const urlSubcategory = searchParams.get('subcategory');
 
@@ -42,12 +45,20 @@ export const Navbar: React.FC = () => {
     () => urlCategory || null,
   );
 
+  useEffect(() => {
+    const handleCatalogUpdate = () => setCategoryTree(getCategoryTree(FRAME_MANIFEST));
+    window.addEventListener(FRAME_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+    return () => window.removeEventListener(FRAME_CATALOG_UPDATED_EVENT, handleCatalogUpdate);
+  }, []);
+
   // Sync active mega-menu tab with URL category when opening
   useEffect(() => {
     if (urlCategory && categoryTree.some((c) => c.name === urlCategory)) {
       setActiveMainCat(urlCategory);
+    } else if (!categoryTree.some((c) => c.name === activeMainCat)) {
+      setActiveMainCat(categoryTree[0]?.name || 'Lainnya');
     }
-  }, [urlCategory, categoryTree]);
+  }, [urlCategory, categoryTree, activeMainCat]);
 
   // Close mega menu on outside click or Escape key
   useEffect(() => {
