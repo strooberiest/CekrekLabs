@@ -107,6 +107,26 @@ describe('OvertimePaymentModal QR terminal states', () => {
     expect(screen.queryByTestId('overtime-qris-render-error')).toBeNull();
   });
 
+  it('terminates loading and offers retry when QRIS transaction creation fails', async () => {
+    createOrResumeOvertimeOrder.mockRejectedValue(
+      new Error('QRIS belum dapat dibuat. Silakan coba lagi atau gunakan CASH.'),
+    );
+
+    render(
+      <OvertimePaymentModal
+        orderId="ord_parent_01"
+        paidSessionToken="tok_parent_01"
+        sessionId="bp_parent_01"
+        totalUsageSeconds={1200}
+      />,
+    );
+
+    expect(await screen.findByTestId('overtime-qris-create-error')).toBeInTheDocument();
+    expect(screen.queryByText('Memuat QRIS...')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /coba buat qris lagi/i }));
+    await waitFor(() => expect(createOrResumeOvertimeOrder).toHaveBeenCalledTimes(2));
+  });
+
   it('supports pasting 6-digit overtime CASH code and submitting with Enter', async () => {
     createOrResumeOvertimeOrder.mockResolvedValue({
       alreadyPaid: false,

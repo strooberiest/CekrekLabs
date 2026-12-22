@@ -26,6 +26,7 @@ async function loadDefaultPaymentBridge() {
     mintCashCodeBoothSession: mod.mintCashCodeBoothSession,
     unlockFilterUpgradeViaCashCode: mod.unlockFilterUpgradeViaCashCode,
     unlockOvertimeViaCashCode: mod.unlockOvertimeViaCashCode,
+    getAllPaymentOrdersSnapshot: mod.getAllPaymentOrdersSnapshot,
   };
 }
 
@@ -129,6 +130,7 @@ export async function createCashPaymentCode({
   reason = null,
   actor,
   ipAddress = null,
+  paymentBridge = null,
 }) {
   const normalizedPkg = String(packageId || '').trim().toUpperCase();
   if (!['BASIC', 'PREMIUM', 'OVERTIME', 'FILTER_UPGRADE', 'FREE'].includes(normalizedPkg)) {
@@ -156,6 +158,35 @@ export async function createCashPaymentCode({
       ),
       { statusCode: 400 },
     );
+  }
+
+  const normalizedTargetSessionId = targetSessionId ? String(targetSessionId).trim() : null;
+  if (normalizedPkg === 'OVERTIME' || normalizedPkg === 'FILTER_UPGRADE') {
+    const bridge = paymentBridge || (await loadDefaultPaymentBridge());
+    const targetOrder = bridge
+      .getAllPaymentOrdersSnapshot()
+      .find((order) => order.paidSessionId === normalizedTargetSessionId);
+    const sessionIsAuthorized = Boolean(
+      targetOrder &&
+        !targetOrder.sessionConsumed &&
+        (targetOrder.status === 'succeeded' ||
+          targetOrder.paymentMethod === 'CASH' ||
+          targetOrder.paymentMethod === 'COMPLIMENTARY'),
+    );
+    if (!sessionIsAuthorized) {
+      throw Object.assign(
+        new Error('ID sesi photobox tidak ditemukan atau sesi sudah berakhir. Salin ID sesi lengkap.'),
+        { statusCode: 422 },
+      );
+    }
+    if (
+      normalizedPkg === 'OVERTIME' &&
+      ['PAID', 'WAIVED'].includes(String(targetOrder.overtimeFeeStatus || '').toUpperCase())
+    ) {
+      throw Object.assign(new Error('Biaya overtime untuk sesi ini sudah diselesaikan.'), {
+        statusCode: 409,
+      });
+    }
   }
 
   const settings = await getAllAppSettings();
@@ -209,7 +240,7 @@ export async function createCashPaymentCode({
         actor.id,
         actor.displayName || actor.username,
         codeId,
-        targetSessionId ? String(targetSessionId).trim() : null,
+        normalizedTargetSessionId,
         reason ? String(reason).trim().slice(0, 200) : null,
         mode,
       ],
@@ -227,7 +258,7 @@ export async function createCashPaymentCode({
         normalizedPkg,
         amount,
         txId,
-        targetSessionId ? String(targetSessionId).trim() : null,
+        normalizedTargetSessionId,
         reason ? String(reason).trim().slice(0, 200) : null,
         actor.id,
         actor.displayName || actor.username,
@@ -250,7 +281,7 @@ export async function createCashPaymentCode({
       packageId: normalizedPkg,
       amount,
       transactionId: createdRow.transaction_id,
-      targetSessionId: targetSessionId || null,
+      targetSessionId: normalizedTargetSessionId,
       reason: reason || null,
       // NEVER log plaintext 6-digit code in audit logs
       codeMasked: createdRow.code_masked,

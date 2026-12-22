@@ -604,6 +604,11 @@ describe('Fintar.id Direct API Dynamic QRIS, Signed Webhook Verification & Singl
     });
     expect(otCreate1.statusCode).toBe(201);
     expect(otCreate1.json.order.amount).toBe(5000);
+    const overtimeCreateCall = fintarCalls
+      .filter((call) => call.method === 'POST' && call.url.endsWith('/transactions'))
+      .at(-1);
+    expect(overtimeCreateCall).toBeTruthy();
+    expect(JSON.parse(String(overtimeCreateCall.body || '{}'))).not.toHaveProperty('metadata');
     const otOrder = otCreate1.json.order;
     createdOrderIds.push(otOrder.orderId);
 

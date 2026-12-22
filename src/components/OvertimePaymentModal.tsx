@@ -668,6 +668,25 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
                     Membuat QRIS dinamis {formatPackagePriceIdr(overtimeFee)}...
                   </p>
                 </div>
+              ) : error && !otOrder ? (
+                <div
+                  data-testid="overtime-qris-create-error"
+                  className="flex w-full flex-col items-center gap-3 bg-[#043C5E] p-5"
+                >
+                  <AlertTriangle className="h-8 w-8 text-[#FFE673]" />
+                  <p className="text-sm font-extrabold text-[#FFE673]">QRIS Belum Berhasil Dibuat</p>
+                  <p className="text-xs text-[#D8EEFF]">
+                    Coba lagi atau pilih CASH. Foto dan hasil edit tetap tersimpan.
+                  </p>
+                  <BrickButton
+                    label="Coba Buat QRIS Lagi"
+                    color="yellow"
+                    studCount={4}
+                    studRows={1}
+                    size="sm"
+                    onClick={() => void loadOrCreateOvertimeQr(false)}
+                  />
+                </div>
               ) : isQrExpired ? (
                 <div
                   data-testid="overtime-qris-expired"

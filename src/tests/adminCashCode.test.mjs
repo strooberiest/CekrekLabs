@@ -286,7 +286,24 @@ describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Managemen
     expect(txCountAfter).toBe(txCountBefore); // ZERO double revenue!
     expect(replaceRes.json.codeRecord.transactionId).toBe(premCodeRec.transactionId);
 
-    // 9. Overtime CASH code unlocks overtime on active session offline
+    // 9. A mistyped target session must fail before cash revenue/code creation.
+    const txBeforeInvalidTarget = db.get('SELECT COUNT(*) AS cnt FROM cash_transactions').cnt;
+    const badTargetRes = makeMockRes();
+    await handleAdminApiRequest(
+      makeMockReq(
+        'POST',
+        '/api/admin/cash-codes',
+        { packageId: 'OVERTIME', targetSessionId: `${winner.unlockedSession.sessionId}-typo` },
+        opCookie,
+      ),
+      badTargetRes,
+    );
+    expect(badTargetRes.statusCode).toBe(422);
+    expect(db.get('SELECT COUNT(*) AS cnt FROM cash_transactions').cnt).toBe(
+      txBeforeInvalidTarget,
+    );
+
+    // 9a. Overtime CASH code unlocks overtime on the exact active session offline
     const otCodeRes = makeMockRes();
     await handleAdminApiRequest(
       makeMockReq(

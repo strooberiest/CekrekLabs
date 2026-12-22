@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { SessionCompletePage } from '../pages/SessionCompletePage';
 import { GalleryPage } from '../pages/GalleryPage';
 import { useSessionStore } from '../state/session';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import type { CapturedPhoto } from '../types/frame';
+import * as paymentApi from '../features/payments/paymentApi';
+
+function ReviewRouteProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="review-route-state">
+      {JSON.stringify(location.state || null)}
+    </div>
+  );
+}
 
 function makePhoto(idx: number): CapturedPhoto {
   return {
@@ -151,6 +161,70 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /kembali ke hasil foto/i }));
     expect(await screen.findByTestId('review-screen')).toBeInTheDocument();
+  });
+
+  it('marks Review to auto-resume the preserved print after overtime settles before a session token exists', async () => {
+    const now = Date.now();
+    useSessionStore.getState().activatePaidSession({
+      sessionId: 'bp-resume-overtime-001',
+      packageId: 'BASIC',
+      price: 35000,
+      durationSeconds: 600,
+      filterEnabled: false,
+      orderId: 'ord-resume-overtime-001',
+      externalId: 'ext-resume-overtime-001',
+      fintarTransactionId: 'txn-resume-overtime-001',
+      paidSessionToken: 'paid-resume-overtime-001',
+      sessionStartedAt: now - 900_000,
+      sessionExpiresAt: now - 300_000,
+    });
+    useSessionStore.getState().setOvertimePaymentState({
+      overtimePaymentStatus: 'required',
+      overtimeFee: 5000,
+    });
+
+    vi.spyOn(paymentApi, 'createOrResumeOvertimeOrder').mockResolvedValue({
+      alreadyPaid: true,
+      reusedPendingOrder: true,
+      overtimeStatus: 'PAID',
+      order: {
+        orderId: 'ot-resume-001',
+        externalId: 'ext-ot-resume-001',
+        fintarTransactionId: 'txn-ot-resume-001',
+        packageId: 'BASIC',
+        packageName: 'Overtime',
+        amount: 5000,
+        currency: 'IDR',
+        durationSeconds: 0,
+        filterEnabled: false,
+        mode: 'live',
+        status: 'succeeded',
+        qrString: null,
+        instructions: { title: 'Bayar QRIS', steps: [] },
+        expiresAt: new Date(now + 300_000).toISOString(),
+        expiresAtMs: now + 300_000,
+        paidAt: new Date(now).toISOString(),
+        sessionConsumed: false,
+        latePaidNeedsRecovery: false,
+        customer: { name: 'Pelanggan', email: null, phone: null },
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/complete']}>
+        <Routes>
+          <Route path="/complete" element={<SessionCompletePage />} />
+          <Route path="/review" element={<ReviewRouteProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/resumePrintAfterOvertime/, {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('review-route-state')).toHaveTextContent(
+      '"resumePrintAfterOvertime":true',
+    );
   });
 
   it('renders minimalist Private QR Gallery (/gallery/:token) with ordered thumbnails, viewer navigation, Download Semua ZIP, and expired state', async () => {

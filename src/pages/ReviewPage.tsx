@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowLeft,
@@ -124,6 +124,26 @@ const EDITOR_TABS: {
     { id: 'frames', label: id.editor.tabFrames, color: 'blue', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
     { id: 'stickers', label: id.editor.tabStickers, color: 'orange', icon: <Smile className="h-3.5 w-3.5" /> },
   ];
+
+const AutoResumePrintAfterOvertime: React.FC<{
+  enabled: boolean;
+  onResume: () => void;
+}> = ({ enabled, onResume }) => {
+  const location = useLocation();
+  const startedRef = useRef(false);
+
+  useEffect(() => {
+    const requested = Boolean(
+      (location.state as { resumePrintAfterOvertime?: boolean } | null)
+        ?.resumePrintAfterOvertime,
+    );
+    if (!enabled || !requested || startedRef.current) return;
+    startedRef.current = true;
+    onResume();
+  }, [enabled, location.state, onResume]);
+
+  return null;
+};
 
 export const ReviewPage: React.FC = () => {
   const navigate = useNavigate();
@@ -782,6 +802,7 @@ export const ReviewPage: React.FC = () => {
     }
   };
 
+
   const activeSlotIdolMember =
     frameSupportsIdol && activeIdolOverlay
       ? findMemberByIds(idolManifest, activeIdolOverlay.groupId, activeIdolOverlay.idolId) ?? idolMember
@@ -798,7 +819,15 @@ export const ReviewPage: React.FC = () => {
   const isSlotIdolEnabled = activeIdolOverlay ? activeIdolOverlay.enabled !== false : false;
 
   return (
-    <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col gap-3 p-4 lg:overflow-hidden lg:p-5 lg:pb-2">
+    <>
+      <AutoResumePrintAfterOvertime
+        enabled={
+          selectedPackage?.overtimePaymentStatus === 'paid' ||
+          selectedPackage?.overtimePaymentStatus === 'waived'
+        }
+        onResume={() => void handlePrintPhoto()}
+      />
+      <main className="relative z-10 flex min-h-0 w-full flex-1 flex-col gap-3 p-4 lg:overflow-hidden lg:p-5 lg:pb-2">
       {/* Minimal Editor Header (No Global Navbar) */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -1727,6 +1756,7 @@ export const ReviewPage: React.FC = () => {
           }}
         />
       )}
-    </main>
+      </main>
+    </>
   );
 };

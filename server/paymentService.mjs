@@ -681,12 +681,7 @@ async function callFintarCreateTransaction(cfg, payload, idempotencyKey) {
   }
 
   if (!response.ok) {
-    const providerMsg =
-      parsed?.error?.message ||
-      parsed?.message ||
-      (typeof parsed?.error === 'string' ? parsed.error : null) ||
-      `Fintar API HTTP ${response.status}`;
-    const err = new Error(`Gagal membuat QRIS Fintar: ${providerMsg}`);
+    const err = new Error('QRIS belum dapat dibuat. Silakan coba lagi atau gunakan CASH.');
     err.statusCode = response.status >= 400 && response.status < 500 ? 400 : 502;
     throw err;
   }
@@ -1403,11 +1398,6 @@ export async function handlePaymentApiRequest(req, res) {
           name: parent.customer?.name || 'Pelanggan CekrekLabs',
           ...(parent.customer?.email ? { email: parent.customer.email } : {}),
           ...(parent.customer?.phone ? { phone: parent.customer.phone } : {}),
-        },
-        metadata: {
-          transaction_type: 'OVERTIME',
-          session_id: parent.paidSessionId,
-          parent_order_id: parent.orderId,
         },
       };
 

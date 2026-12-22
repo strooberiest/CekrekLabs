@@ -522,7 +522,14 @@ export const SessionCompletePage: React.FC = () => {
             onClose={() => setOvertimeModalOpen(false)}
             onSettled={() => {
               setOvertimeModalOpen(false);
-              void handleRetryGallery();
+              if (sessionToken) {
+                void handleRetryGallery();
+              } else {
+                navigate('/review', {
+                  replace: true,
+                  state: { resumePrintAfterOvertime: true },
+                });
+              }
             }}
           />
         )}
