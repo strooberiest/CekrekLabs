@@ -10,6 +10,7 @@ const UNPAID_SESSION_ID = 'bp-public-unpaid-regression';
 
 afterEach(() => {
   delete process.env.VITEST_ENFORCE_PAYMENT;
+  delete process.env.BOOTH_OPERATOR_PIN;
   fs.rmSync(path.join(process.cwd(), '.booth-runtime', 'sessions', UNPAID_SESSION_ID), {
     recursive: true,
     force: true,
@@ -65,6 +66,22 @@ describe('Payment + paid booth public server boundary', () => {
       const response = await dispatchHttp(server, { url: forbiddenPath });
       expect(response.status).toBe(404);
     }
+  });
+
+  it('exposes PIN-protected operator recovery without opening unrelated APIs', async () => {
+    process.env.BOOTH_OPERATOR_PIN = 'test-only-pin';
+    const server = createPaymentPublicServer();
+    const response = await dispatchHttp(server, {
+      method: 'POST',
+      url: '/api/payments/operator/recover',
+      body: {
+        operatorPin: 'wrong-test-pin',
+        action: 'list',
+      },
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.json().error).toMatch(/PIN/i);
   });
 
   it('keeps booth session creation payment-gated', async () => {

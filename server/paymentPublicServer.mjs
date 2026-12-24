@@ -19,6 +19,7 @@ const ORDER_PATH = /^\/api\/payments\/orders(?:\/ord_[a-zA-Z0-9_-]+(?:\/(?:strea
 const OVERTIME_PATH = /^\/api\/payments\/overtime\/orders(?:\/ord_ot_[a-zA-Z0-9_-]+)?$/;
 const SESSION_PATH = /^\/api\/payments\/session\/(?:verify|stop-timer|consume)$/;
 const CONFIG_PATH = '/api/payments/config';
+const OPERATOR_RECOVERY_PATH = '/api/payments/operator/recover';
 const ORDER_CREATE_WINDOW_MS = 10 * 60 * 1000;
 const ORDER_CREATE_LIMIT = 12;
 const orderCreateRequests = new Map();
@@ -42,6 +43,7 @@ function permitOrderCreation(req) {
 
 function isPublicPaymentRoute(method, pathname) {
   if (pathname === CONFIG_PATH) return method === 'GET';
+  if (pathname === OPERATOR_RECOVERY_PATH) return method === 'POST';
   if (ORDER_PATH.test(pathname)) {
     return (pathname === '/api/payments/orders' && method === 'POST') ||
       (/\/stream$/.test(pathname) && method === 'GET') ||
