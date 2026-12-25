@@ -1,6 +1,7 @@
 import type { CapturedPhoto } from '../../types/frame';
 import { getCameraModel, type PreviewSource } from './cameraSettings';
 import { CAMERAS, findGrantedCamera, getShutterLeadMs, shootCamera } from './usbCamera';
+import { drawOrientedPreview } from './photoOrientation';
 
 export interface GphotoCameraStatus {
   available: boolean;
@@ -182,7 +183,7 @@ export async function captureFullResFromGphoto(
 
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+      drawOrientedPreview(ctx, img, { sx, sy, sw, sh }, outW, outH, mirrored);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
       // Preserve the camera file byte-for-byte. The compositor applies mirroring/cropping once.

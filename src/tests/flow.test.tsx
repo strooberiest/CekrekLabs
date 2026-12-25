@@ -154,8 +154,10 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     const mirrorBtn = screen.getByRole('button', { name: /mirror nonaktif/i });
     fireEvent.click(mirrorBtn);
     expect(useSessionStore.getState().mirror).toBe(true);
+    expect(liveVideo?.style.transform).toBe('scaleX(-1)');
     fireEvent.click(screen.getByRole('button', { name: /mirror aktif/i }));
     expect(useSessionStore.getState().mirror).toBe(false);
+    expect(liveVideo?.style.transform).toBe('');
 
     // Live frame progress follows frame slot count dynamically (blue-basic has 3 slots)
     expect(screen.getByTestId('booth-photo-progress').textContent).toContain('FOTO 1 DARI 3');

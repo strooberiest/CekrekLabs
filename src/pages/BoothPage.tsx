@@ -1168,9 +1168,6 @@ export const BoothPage: React.FC = () => {
                     data-testid="shot-confirmation-preview"
                     src={pendingCapture.photo.dataUrl}
                     alt={`Pratinjau Foto ${pendingCapture.slotIndex + 1} dari ${totalSlots}`}
-                    style={{
-                      transform: pendingCapture.photo.mirrored ? 'scaleX(-1)' : undefined,
-                    }}
                     className="max-h-full max-w-full border-2 border-white/25 object-contain shadow-[0_14px_32px_rgba(0,0,0,0.55)]"
                   />
                 </div>

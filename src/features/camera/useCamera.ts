@@ -3,6 +3,7 @@ import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gph
 import { getCameraModel, getPreviewSource } from './cameraSettings';
 import { openUsbPreview } from './cameraPreview';
 import { findGrantedCamera } from './usbCamera';
+import { drawOrientedPreview } from './photoOrientation';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -408,9 +409,9 @@ export function useCamera(): UseCameraResult {
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
-      // Keep raw un-filtered capture so filters & adjustments stay non-destructive in Review/Editor
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+      // Store the lightweight confirmation preview exactly as the customer saw it.
+      // The untouched source below remains unmirrored for one-time HD compositing.
+      drawOrientedPreview(ctx, video, { sx, sy, sw, sh }, sw, sh, mirrored);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
       // Keep a full-frame, lossless, unmirrored source for final compositing. Mirroring is
