@@ -164,11 +164,13 @@ export const SessionCompletePage: React.FC = () => {
 
   // Generate QR code ONLY for verified public HTTPS URL (never fake localhost as public!)
   const qrTargetUrl = gallery?.publicUrl ?? null;
-  const isMediaEncoding =
-    gifStatus === 'encoding' ||
+  const isLiveVideoEncoding =
     liveVideoJob.status === 'rendering' ||
     liveVideoJob.status === 'encoding' ||
     liveVideoJob.status === 'uploading';
+  const isMediaEncoding =
+    gifStatus === 'encoding' ||
+    isLiveVideoEncoding;
   const isGalleryReady = Boolean(gallery && gallery.uploadStatus === 'ready' && gallery.assetCount > 0);
 
   useEffect(() => {
@@ -229,6 +231,9 @@ export const SessionCompletePage: React.FC = () => {
   };
 
   const handleFinishAndReturnHome = async () => {
+    // The framed MP4 is rendered in this browser. Resetting the session while it is
+    // active revokes its source blobs and changes sessionId, cancelling the job.
+    if (isLiveVideoEncoding) return;
     // Mark single-use payment consumed & reset booth UI for next customer WITHOUT deleting this customer's 7-day gallery!
     if (sessionId && sessionToken) {
       void notifySessionClosed(sessionId, sessionToken);
@@ -457,12 +462,23 @@ export const SessionCompletePage: React.FC = () => {
           <div className="w-full pt-1">
             <BrickButton
               testId="complete-return-home-btn"
-              label="Selesai & Kembali ke Beranda"
+              label={
+                isLiveVideoEncoding
+                  ? 'Tunggu Live Photo Selesai...'
+                  : 'Selesai & Kembali ke Beranda'
+              }
               color="yellow"
               studCount={6}
               studRows={1}
               size="md"
-              icon={<Home className="h-5 w-5" />}
+              disabled={isLiveVideoEncoding}
+              icon={
+                isLiveVideoEncoding ? (
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                ) : (
+                  <Home className="h-5 w-5" />
+                )
+              }
               onClick={() => void handleFinishAndReturnHome()}
               className="w-full"
             />

@@ -342,6 +342,65 @@ describe('HD MP4 Live Photo Pipeline', () => {
     expect(screen.queryByTestId('live-photo-preview-canvas')).toBeNull();
   });
 
+  it('locks Return Home while Live Photo MP4 is still processing so session reset cannot cancel it', async () => {
+    const store = useSessionStore.getState();
+    store.selectFrame('blue-basic');
+    useSessionStore.setState({
+      sessionToken: 'tok-live-mp4-encoding-01',
+      exportBlob: new Blob(['png'], { type: 'image/png' }),
+      exportObjectUrl: 'blob:http://localhost/test-strip-encoding',
+    });
+    store.setLiveVideoJob({ status: 'encoding', progress: 20, error: null });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session: {
+            sessionId: useSessionStore.getState().sessionId,
+            frameName: 'Blue Basic',
+            createdAt: Date.now(),
+            customerClosed: false,
+            printJob: useSessionStore.getState().printJob,
+            gifStatus: 'ready',
+            liveVideoJob: { status: 'encoding', progress: 20, error: null },
+            gallery: {
+              galleryToken: 'EncodingToken1234567890ABCDEFGHIJKLMN',
+              sessionCode: 'CL-261225-LIVE',
+              createdAt: Date.now(),
+              completedAt: Date.now(),
+              expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+              uploadStatus: 'ready',
+              galleryStatus: 'active',
+              publicHostConfigured: true,
+              publicUrl: 'https://gallery.cekreklabs.id/gallery/EncodingToken1234567890ABCDEFGHIJKLMN',
+              localPath: '/gallery/EncodingToken1234567890ABCDEFGHIJKLMN',
+              assetCount: 5,
+            },
+          },
+        }),
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/complete']}>
+        <Routes>
+          <Route path="/complete" element={<SessionCompletePage />} />
+          <Route path="/" element={<div data-testid="reached-home">Home</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const finishButton = await screen.findByTestId('complete-return-home-btn');
+    expect(finishButton).toBeDisabled();
+    expect(finishButton).toHaveTextContent(/tunggu live photo selesai/i);
+    fireEvent.click(finishButton);
+    expect(screen.queryByTestId('reached-home')).not.toBeInTheDocument();
+    expect(useSessionStore.getState().liveVideoJob.status).toBe('encoding');
+  });
+
   it('keeps SessionCompletePage QR gallery working cleanly when Live Photo MP4 processing fails on /complete', async () => {
     const store = useSessionStore.getState();
     store.selectFrame('blue-basic');
