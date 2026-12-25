@@ -43,7 +43,7 @@ export const DEFAULT_APP_SETTINGS = {
     deviceLabel: 'Kamera Default',
     resolution: '1280x720',
     targetFps: 30,
-    mirrorPreview: false,
+    mirrorPreview: true,
     iso: 'auto',
     shutterSpeed: 'auto',
     aperture: 'auto',
@@ -362,9 +362,9 @@ function runSchemaMigrations(db) {
     CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at);
   `);
 
-  // One-time migration: reset legacy saved `cameraConfig.mirrorPreview: true` to non-mirror default (`false`)
+  // One-time migration: set the fixed booth orientation to mirror (`true`).
   try {
-    const migStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'camera_mirror_v2_migrated'`);
+    const migStmt = db.prepare(`SELECT value_json FROM app_settings WHERE key = 'camera_mirror_v3_migrated'`);
     const alreadyMigrated = migStmt.step();
     migStmt.free();
     if (!alreadyMigrated) {
@@ -374,10 +374,10 @@ function runSchemaMigrations(db) {
         camStmt.free();
         try {
           const parsed = JSON.parse(row.value_json || '{}');
-          if (parsed && parsed.mirrorPreview === true) {
-            parsed.mirrorPreview = false;
+          if (parsed && parsed.mirrorPreview !== true) {
+            parsed.mirrorPreview = true;
             db.run(
-              `UPDATE app_settings SET value_json = ?, updated_at = ?, updated_by = 'migration-non-mirror' WHERE key = 'cameraConfig'`,
+              `UPDATE app_settings SET value_json = ?, updated_at = ?, updated_by = 'migration-fixed-mirror' WHERE key = 'cameraConfig'`,
               [JSON.stringify(parsed), Date.now()],
             );
           }
@@ -388,7 +388,7 @@ function runSchemaMigrations(db) {
         camStmt.free();
       }
       db.run(
-        `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('camera_mirror_v2_migrated', 'true', ?, 'system')`,
+        `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at, updated_by) VALUES ('camera_mirror_v3_migrated', 'true', ?, 'system')`,
         [Date.now()],
       );
     }

@@ -367,6 +367,7 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = React.m
                   source: video,
                   width: video.videoWidth,
                   height: video.videoHeight,
+                  mirrored: photos[s]?.mirrored ?? clip.mirrored,
                 };
               }
               continue;
@@ -380,6 +381,7 @@ export const ComposedFramePreview: React.FC<ComposedFramePreviewProps> = React.m
                 source: img,
                 width: img.naturalWidth,
                 height: img.naturalHeight,
+                mirrored: photos[s]?.mirrored ?? clip.mirrored,
               };
             }
           }

@@ -412,7 +412,7 @@ describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Managemen
     await handleAdminApiRequest(makeMockReq('GET', '/api/catalog/sync'), syncRes);
     expect(syncRes.statusCode).toBe(200);
     expect(syncRes.json.customFrames.some((f) => f.name === 'Frame Custom Admin')).toBe(true);
-    expect(syncRes.json.publicSettings.cameraMirrorEnabled).toBe(false);
+    expect(syncRes.json.publicSettings.cameraMirrorEnabled).toBe(true);
 
     // 11. Overview endpoint (verifies safe timestamp parsing on real orders)
     const overviewRes = makeMockRes();

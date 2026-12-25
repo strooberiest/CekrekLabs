@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawCameraPreview } from '../features/camera/photoOrientation';
+import { drawMirroredCameraPreview } from '../features/camera/photoOrientation';
 
 function makeContext() {
   const calls: string[] = [];
@@ -15,18 +15,28 @@ function makeContext() {
   return { ctx, calls };
 }
 
-describe('fixed non-mirrored camera preview orientation', () => {
+describe('fixed mirrored camera preview orientation', () => {
   const sourceRect = { sx: 10, sy: 20, sw: 640, sh: 480 };
   const source = {} as CanvasImageSource;
 
-  it('draws without any horizontal transform', () => {
+  it('applies exactly one horizontal mirror before drawing the confirmation preview', () => {
     const { ctx, calls } = makeContext();
 
-    drawCameraPreview(ctx, source, sourceRect, 320, 240);
+    drawMirroredCameraPreview(ctx, source, sourceRect, 320, 240);
 
-    expect(ctx.translate).not.toHaveBeenCalled();
-    expect(ctx.scale).not.toHaveBeenCalled();
+    expect(ctx.translate).toHaveBeenCalledTimes(1);
+    expect(ctx.translate).toHaveBeenCalledWith(320, 0);
+    expect(ctx.scale).toHaveBeenCalledTimes(1);
+    expect(ctx.scale).toHaveBeenCalledWith(-1, 1);
     expect(ctx.drawImage).toHaveBeenCalledWith(source, 10, 20, 640, 480, 0, 0, 320, 240);
-    expect(calls).toEqual(['save', 'setTransform', 'clearRect', 'drawImage', 'restore']);
+    expect(calls).toEqual([
+      'save',
+      'setTransform',
+      'clearRect',
+      'translate',
+      'scale',
+      'drawImage',
+      'restore',
+    ]);
   });
 });

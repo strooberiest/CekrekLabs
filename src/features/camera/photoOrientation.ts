@@ -5,8 +5,8 @@ export interface PreviewSourceRect {
   sh: number;
 }
 
-/** Draws the camera preview in its original, non-mirrored orientation. */
-export function drawCameraPreview(
+/** Draws the customer-facing camera preview in a fixed mirror orientation. */
+export function drawMirroredCameraPreview(
   ctx: CanvasRenderingContext2D,
   source: CanvasImageSource,
   sourceRect: PreviewSourceRect,
@@ -16,6 +16,8 @@ export function drawCameraPreview(
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, outputWidth, outputHeight);
+  ctx.translate(outputWidth, 0);
+  ctx.scale(-1, 1);
   ctx.drawImage(
     source,
     sourceRect.sx,

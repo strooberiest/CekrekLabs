@@ -125,7 +125,7 @@ export const BoothDiagnosticOverlay: React.FC<BoothDiagnosticOverlayProps> = ({
         body: JSON.stringify({
           videoBase64,
           videoMimeType: blob.type || mimeType || 'video/webm',
-          mirrored: false,
+          mirrored: true,
         }),
       });
       const data = (await res.json()) as {

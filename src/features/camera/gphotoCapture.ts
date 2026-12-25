@@ -1,7 +1,7 @@
 import type { CapturedPhoto } from '../../types/frame';
 import { getCameraModel, type PreviewSource } from './cameraSettings';
 import { CAMERAS, findGrantedCamera, getShutterLeadMs, shootCamera } from './usbCamera';
-import { drawCameraPreview } from './photoOrientation';
+import { drawMirroredCameraPreview } from './photoOrientation';
 
 export interface GphotoCameraStatus {
   available: boolean;
@@ -182,7 +182,7 @@ export async function captureFullResFromGphoto(
 
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      drawCameraPreview(ctx, img, { sx, sy, sw, sh }, outW, outH);
+      drawMirroredCameraPreview(ctx, img, { sx, sy, sw, sh }, outW, outH);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
       // Preserve the camera file byte-for-byte for HD compositing.
@@ -197,7 +197,7 @@ export async function captureFullResFromGphoto(
         originalHeight: ih,
         width: outW,
         height: outH,
-        mirrored: false,
+        mirrored: true,
         source: 'camera',
         capturedAt: Date.now(),
       };

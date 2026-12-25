@@ -409,10 +409,17 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
           const file = files[fi];
           const img = slotImageMap.get(`${s}:${file}`);
           if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const desiredMirrored = Boolean(
+              composeOptions.photos[s]?.mirrored ??
+                livePhotos[s]?.mirrored ??
+                rawSessionRecording.mirrored,
+            );
+            const alreadyMirrored = Boolean(uploadRes.slotAlreadyMirrored?.[s]);
             overrides[s] = {
               source: img,
               width: img.naturalWidth,
               height: img.naturalHeight,
+              mirrored: desiredMirrored !== alreadyMirrored,
             };
           }
         }

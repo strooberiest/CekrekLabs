@@ -3,7 +3,7 @@ import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gph
 import { getCameraModel, getPreviewSource } from './cameraSettings';
 import { openUsbPreview } from './cameraPreview';
 import { findGrantedCamera } from './usbCamera';
-import { drawCameraPreview } from './photoOrientation';
+import { drawMirroredCameraPreview } from './photoOrientation';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -409,8 +409,8 @@ export function useCamera(): UseCameraResult {
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
-      // Confirmation preview always keeps the camera's original orientation.
-      drawCameraPreview(ctx, video, { sx, sy, sw, sh }, sw, sh);
+      // Confirmation preview matches the permanently mirrored live preview.
+      drawMirroredCameraPreview(ctx, video, { sx, sy, sw, sh }, sw, sh);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
       // Keep a full-frame, lossless source for final HD compositing.
@@ -433,7 +433,7 @@ export function useCamera(): UseCameraResult {
         originalHeight: vh,
         width: sw,
         height: sh,
-        mirrored: false,
+        mirrored: true,
         source: 'camera',
         capturedAt: Date.now(),
       };

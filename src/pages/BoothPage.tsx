@@ -636,7 +636,7 @@ export const BoothPage: React.FC = () => {
       const started = startSessionRecording({
         sessionId,
         stream: activeStream,
-        mirrored: false,
+        mirrored: true,
         cameraSettings,
         measuredFpsHint: liveFpsSnapshot?.measuredFps ?? 0,
       });
@@ -871,6 +871,7 @@ export const BoothPage: React.FC = () => {
               playsInline
               muted
               aria-label={id.booth.liveVideoAria}
+              style={{ transform: 'scaleX(-1)' }}
               className={`h-full w-full object-cover transition-opacity duration-200 ${isReady ? 'opacity-100' : 'opacity-0'
                 }`}
             />
