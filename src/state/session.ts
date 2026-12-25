@@ -237,7 +237,6 @@ export interface SessionState {
   slotFilters: Record<number, SlotFilterConfig>;
   adjustments: PhotoAdjustments;
   slotAdjustments: Record<number, PhotoAdjustments>;
-  mirror: boolean;
   soundEnabled: boolean;
   reducedMotion: boolean;
   countdownValue: number | null;
@@ -309,7 +308,6 @@ export interface SessionState {
   applyAdjustmentsToAllSlots: (adj?: PhotoAdjustments) => void;
   resetAdjustments: (scope?: 'all' | 'slot', slotIndex?: number) => void;
   pushHistorySnapshot: () => void;
-  setMirror: (mirror: boolean) => void;
   toggleSound: () => void;
   toggleReducedMotion: () => void;
   setCountdownValue: (val: number | null) => void;
@@ -415,7 +413,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   slotFilters: {},
   adjustments: { ...DEFAULT_ADJUSTMENTS },
   slotAdjustments: {},
-  mirror: false,
   soundEnabled: initialPrefs.soundEnabled,
   reducedMotion: initialPrefs.reducedMotion,
   countdownValue: null,
@@ -1060,7 +1057,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     });
   },
 
-  setMirror: (mirror) => set({ mirror }),
 
   toggleSound: () => {
     const next = !get().soundEnabled;

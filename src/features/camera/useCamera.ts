@@ -3,7 +3,7 @@ import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gph
 import { getCameraModel, getPreviewSource } from './cameraSettings';
 import { openUsbPreview } from './cameraPreview';
 import { findGrantedCamera } from './usbCamera';
-import { drawOrientedPreview } from './photoOrientation';
+import { drawCameraPreview } from './photoOrientation';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -44,7 +44,7 @@ export interface UseCameraResult {
   enableCamera: (deviceId?: string, overrideFacing?: 'user' | 'environment') => Promise<boolean>;
   stopCamera: () => void;
   switchCamera: () => Promise<void>;
-  capturePhoto: (mirrored: boolean, cropAspect?: number) => CapturedPhoto | null;
+  capturePhoto: (cropAspect?: number) => CapturedPhoto | null;
 }
 
 const REQUESTED_CAMERA_WIDTH = 1920;
@@ -375,7 +375,7 @@ export function useCamera(): UseCameraResult {
   }, [activeDeviceId, devices, enableCamera, facingMode]);
 
   const capturePhoto = useCallback(
-    (mirrored: boolean, cropAspect?: number): CapturedPhoto | null => {
+    (cropAspect?: number): CapturedPhoto | null => {
       const video = videoRef.current;
       if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
         return null;
@@ -409,13 +409,11 @@ export function useCamera(): UseCameraResult {
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
-      // Store the lightweight confirmation preview exactly as the customer saw it.
-      // The untouched source below remains unmirrored for one-time HD compositing.
-      drawOrientedPreview(ctx, video, { sx, sy, sw, sh }, sw, sh, mirrored);
+      // Confirmation preview always keeps the camera's original orientation.
+      drawCameraPreview(ctx, video, { sx, sy, sw, sh }, sw, sh);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
-      // Keep a full-frame, lossless, unmirrored source for final compositing. Mirroring is
-      // applied once by the compositor; the JPEG above exists only as a lightweight preview.
+      // Keep a full-frame, lossless source for final HD compositing.
       const rawCanvas = rawCanvasRef.current ?? document.createElement('canvas');
       rawCanvasRef.current = rawCanvas;
       if (rawCanvas.width !== vw) rawCanvas.width = vw;
@@ -435,7 +433,7 @@ export function useCamera(): UseCameraResult {
         originalHeight: vh,
         width: sw,
         height: sh,
-        mirrored,
+        mirrored: false,
         source: 'camera',
         capturedAt: Date.now(),
       };

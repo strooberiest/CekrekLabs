@@ -244,7 +244,14 @@ export interface SlotFrameOverride {
   source: CanvasImageSource;
   width: number;
   height: number;
-  mirrored?: boolean;
+}
+
+export function drawUnmirroredCameraPhoto(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  rect: { dx: number; dy: number; dw: number; dh: number },
+): void {
+  ctx.drawImage(source, rect.dx, rect.dy, rect.dw, rect.dh);
 }
 
 export interface PreparedFrameComposer {
@@ -461,19 +468,11 @@ export async function prepareFrameComposer(
         slotCtx.imageSmoothingQuality = 'high';
         slotCtx.clearRect(0, 0, sw, sh);
 
-        // Step 1-2: Draw cover-cropped & mirrored user photo (still OR Live Photo frame) into slot buffer
+        // Step 1-2: Draw cover-cropped user photo (still or Live Photo frame) without mirroring
         if (override) {
           const crop = crops[idx] ?? DEFAULT_CROP;
           const rect = computeCoverCropRect(0, 0, sw, sh, override.width, override.height, crop);
-          const isMirrored = override.mirrored ?? photo?.mirrored ?? false;
-          slotCtx.save();
-          if (isMirrored) {
-            slotCtx.translate(sw / 2, 0);
-            slotCtx.scale(-1, 1);
-            slotCtx.translate(-sw / 2, 0);
-          }
-          slotCtx.drawImage(override.source, rect.dx, rect.dy, rect.dw, rect.dh);
-          slotCtx.restore();
+          drawUnmirroredCameraPhoto(slotCtx, override.source, rect);
         } else if (photo && img) {
           const crop = crops[idx] ?? DEFAULT_CROP;
           const rect = computeCoverCropRect(
@@ -485,14 +484,7 @@ export async function prepareFrameComposer(
             img.naturalHeight || photo.height,
             crop,
           );
-          slotCtx.save();
-          if (photo.mirrored) {
-            slotCtx.translate(sw / 2, 0);
-            slotCtx.scale(-1, 1);
-            slotCtx.translate(-sw / 2, 0);
-          }
-          slotCtx.drawImage(img, rect.dx, rect.dy, rect.dw, rect.dh);
-          slotCtx.restore();
+          drawUnmirroredCameraPhoto(slotCtx, img, rect);
           // Before the idol and filters, so neither they nor the frame artwork are altered.
           if (sharpenPhotos && rect.dw < (img.naturalWidth || photo.width)) {
             sharpenCanvas(slotCtx, sw, sh);
@@ -607,7 +599,7 @@ export async function prepareFrameComposer(
 
 /**
  * 9-Step Unified Compositing Pipeline:
- * 1) Render raw user photo with cover-crop & mirror
+ * 1) Render raw user photo with cover-crop in its original orientation
  * 2) Composite transparent idol PNG onto the SAME slot buffer (X, Y, zoom, flip)
  * 3) Apply unified filter engine to the combined user + idol composite
  * 4) Clip cleanly to slot boundary (with rotation/borderRadius)

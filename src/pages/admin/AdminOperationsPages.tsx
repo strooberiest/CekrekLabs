@@ -408,7 +408,7 @@ export const AdminCameraPage: React.FC = () => {
     adminApi
       .getCamera()
       .then((res) => {
-        setConfig(res.cameraConfig);
+        setConfig({ ...res.cameraConfig, mirrorPreview: false });
         setHardware(res.hardware);
       })
       .catch(() => setConfigUnavailable(true));
@@ -449,10 +449,6 @@ export const AdminCameraPage: React.FC = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (config.mirrorPreview) {
-      ctx.translate(vw, 0);
-      ctx.scale(-1, 1);
-    }
     ctx.drawImage(videoRef.current, 0, 0, vw, vh);
     setTestShotUrl(canvas.toDataURL('image/jpeg', 0.94));
   };
@@ -530,19 +526,11 @@ export const AdminCameraPage: React.FC = () => {
                 className="mt-1 w-full border border-slate-300 px-3 py-2 font-mono"
               />
             </label>
-            <label className="flex items-center gap-2 font-bold text-slate-700">
-              <input
-                type="checkbox"
-                checked={config.mirrorPreview}
-                onChange={(e) => setConfig({ ...config, mirrorPreview: e.target.checked })}
-              />
-              Aktifkan Mirror Kamera
-            </label>
           </div>
           <button
             type="button"
             onClick={async () => {
-              await adminApi.updateCamera(config);
+              await adminApi.updateCamera({ ...config, mirrorPreview: false });
               setSavedMsg('Pengaturan kamera berhasil disimpan.');
             }}
             className="inline-flex items-center gap-1.5 border-b-4 border-[#B88E00] bg-[#F4C521] px-4 py-2 text-xs font-black text-[#0B2540]"
@@ -579,7 +567,6 @@ export const AdminCameraPage: React.FC = () => {
               autoPlay
               playsInline
               muted
-              style={{ transform: config.mirrorPreview ? 'scaleX(-1)' : undefined }}
               className="aspect-video w-full bg-black object-cover"
             />
           ) : (

@@ -122,7 +122,7 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(screen.getByRole('button', { name: /mulai sesi foto otomatis/i })).toBeInTheDocument();
   });
 
-  it('renders simple BoothPage with Mirror/Idol/Back/Shutter/Preview, hides Timer & Live Photo toggles while keeping 5s timer & Live Photo active internally, and NO filter gallery', () => {
+  it('renders simple BoothPage without Mirror, with Idol/Back/Shutter/Preview, and keeps fixed non-mirror orientation', () => {
     useSessionStore.getState().selectFrame('blue-basic');
 
     render(
@@ -146,18 +146,11 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     expect(useSessionStore.getState().timerSeconds).toBe(5);
     expect(useSessionStore.getState().livePhotoEnabled).toBe(true);
 
-    // Default camera orientation MUST be non-mirror (mirror: false, no scaleX(-1) on live video)
-    expect(useSessionStore.getState().mirror).toBe(false);
+    // Booth orientation is fixed to non-mirror and no mirror control is exposed.
     const liveVideo = document.querySelector('video');
     expect(liveVideo).toBeTruthy();
     expect(liveVideo?.style.transform).toBe('');
-    const mirrorBtn = screen.getByRole('button', { name: /mirror nonaktif/i });
-    fireEvent.click(mirrorBtn);
-    expect(useSessionStore.getState().mirror).toBe(true);
-    expect(liveVideo?.style.transform).toBe('scaleX(-1)');
-    fireEvent.click(screen.getByRole('button', { name: /mirror aktif/i }));
-    expect(useSessionStore.getState().mirror).toBe(false);
-    expect(liveVideo?.style.transform).toBe('');
+    expect(screen.queryByRole('button', { name: /mirror/i })).not.toBeInTheDocument();
 
     // Live frame progress follows frame slot count dynamically (blue-basic has 3 slots)
     expect(screen.getByTestId('booth-photo-progress').textContent).toContain('FOTO 1 DARI 3');

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   computeCoverCropRect,
+  drawUnmirroredCameraPhoto,
   getCompositingPhotoSource,
   getFilterCss,
 } from '../features/export/compositor';
@@ -92,6 +93,21 @@ describe('Cover-Crop Math & Filter Policy', () => {
         dataUrl: 'data:image/jpeg;base64,LEGACY',
       }),
     ).toBe('data:image/jpeg;base64,LEGACY');
+  });
+
+  it('never applies a horizontal transform when rendering camera photos', () => {
+    const ctx = {
+      drawImage: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const source = {} as CanvasImageSource;
+
+    drawUnmirroredCameraPhoto(ctx, source, { dx: 1, dy: 2, dw: 300, dh: 400 });
+
+    expect(ctx.drawImage).toHaveBeenCalledWith(source, 1, 2, 300, 400);
+    expect(ctx.translate).not.toHaveBeenCalled();
+    expect(ctx.scale).not.toHaveBeenCalled();
   });
 
   it('renders the downloadable framed photo at 2x while retaining the 300-PPI print sheet', () => {

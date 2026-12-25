@@ -1,7 +1,7 @@
 import type { CapturedPhoto } from '../../types/frame';
 import { getCameraModel, type PreviewSource } from './cameraSettings';
 import { CAMERAS, findGrantedCamera, getShutterLeadMs, shootCamera } from './usbCamera';
-import { drawOrientedPreview } from './photoOrientation';
+import { drawCameraPreview } from './photoOrientation';
 
 export interface GphotoCameraStatus {
   available: boolean;
@@ -132,7 +132,6 @@ async function requestCameraPhoto(signal: AbortSignal): Promise<Blob | null> {
 }
 
 export async function captureFullResFromGphoto(
-  mirrored: boolean,
   cropAspect?: number,
 ): Promise<CapturedPhoto | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') {
@@ -183,10 +182,10 @@ export async function captureFullResFromGphoto(
 
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      drawOrientedPreview(ctx, img, { sx, sy, sw, sh }, outW, outH, mirrored);
+      drawCameraPreview(ctx, img, { sx, sy, sw, sh }, outW, outH);
       const viewportDataUrl = canvas.toDataURL('image/jpeg', 0.94);
 
-      // Preserve the camera file byte-for-byte. The compositor applies mirroring/cropping once.
+      // Preserve the camera file byte-for-byte for HD compositing.
       const originalDataUrl = await blobToDataUrl(blob);
 
       return {
@@ -198,7 +197,7 @@ export async function captureFullResFromGphoto(
         originalHeight: ih,
         width: outW,
         height: outH,
-        mirrored,
+        mirrored: false,
         source: 'camera',
         capturedAt: Date.now(),
       };

@@ -40,7 +40,6 @@ interface BoothDiagnosticOverlayProps {
   streamRef: React.RefObject<MediaStream | null>;
   cameraSettings: CameraTrackSettings | null;
   getLiveFpsSnapshot: () => CameraLiveFpsSnapshot;
-  mirror: boolean;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -66,7 +65,6 @@ export const BoothDiagnosticOverlay: React.FC<BoothDiagnosticOverlayProps> = ({
   streamRef,
   cameraSettings,
   getLiveFpsSnapshot,
-  mirror,
 }) => {
   const [liveFps, setLiveFps] = useState<CameraLiveFpsSnapshot>(() => getLiveFpsSnapshot());
   const [running, setRunning] = useState(false);
@@ -127,7 +125,7 @@ export const BoothDiagnosticOverlay: React.FC<BoothDiagnosticOverlayProps> = ({
         body: JSON.stringify({
           videoBase64,
           videoMimeType: blob.type || mimeType || 'video/webm',
-          mirrored: mirror,
+          mirrored: false,
         }),
       });
       const data = (await res.json()) as {

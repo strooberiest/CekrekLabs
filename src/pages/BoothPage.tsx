@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Camera,
   Check,
-  FlipHorizontal,
   Pause,
   Play,
   RefreshCw,
@@ -43,7 +42,6 @@ import { useIdolStore } from '../features/idols/store/idolStore';
 import { isIdolOverlayActive } from '../features/idols/utils/poseAssignment';
 import { areAllSlotsFilled, useSessionStore } from '../state/session';
 import { PhotoProcessingOverlay } from '../components/PhotoProcessingOverlay';
-import { fetchCatalogSync } from '../features/catalog/catalogSync';
 import { playBrickSnap, playCountdownTick, playShutterSound } from '../utils/sound';
 import type { CapturedPhoto } from '../types/frame';
 import { id } from '../i18n';
@@ -107,13 +105,11 @@ export const BoothPage: React.FC = () => {
   const photos = useSessionStore((s) => s.photos);
   const crops = useSessionStore((s) => s.crops);
   const timerSeconds = useSessionStore((s) => s.timerSeconds);
-  const mirror = useSessionStore((s) => s.mirror);
   const livePhotoEnabled = useSessionStore((s) => s.livePhotoEnabled);
   const soundEnabled = useSessionStore((s) => s.soundEnabled);
   const retakeSlot = useSessionStore((s) => s.retakeSlot);
 
   const setPhase = useSessionStore((s) => s.setPhase);
-  const setMirror = useSessionStore((s) => s.setMirror);
   const setCountdownValue = useSessionStore((s) => s.setCountdownValue);
   const setPhotoForSlot = useSessionStore((s) => s.setPhotoForSlot);
   const recordCapture = useSessionStore((s) => s.recordCapture);
@@ -223,20 +219,6 @@ export const BoothPage: React.FC = () => {
     }
     setPhase(isReady ? 'ready' : 'setup');
   }, [frame, isReady, navigate, setPhase]);
-
-  // Sync default camera mirror orientation from Admin Camera Settings (`/api/catalog/sync`)
-  useEffect(() => {
-    let active = true;
-    void fetchCatalogSync().then((synced) => {
-      if (!active || !synced?.publicSettings) return;
-      if (typeof synced.publicSettings.cameraMirrorEnabled === 'boolean') {
-        setMirror(synced.publicSettings.cameraMirrorEnabled);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [setMirror]);
 
   // Auto-attempt camera activation upon entering /booth
   useEffect(() => {
@@ -547,7 +529,7 @@ export const BoothPage: React.FC = () => {
       if (usesUsbCamera()) {
         const shutterAt = Date.now();
         const cameraShot =
-          cameraShotRef.current ?? captureFullResFromGphoto(mirror, displayAspect);
+          cameraShotRef.current ?? captureFullResFromGphoto(displayAspect);
         cameraShotRef.current = cameraShot;
         setCountdownValue(null);
         triggerFlash();
@@ -555,14 +537,14 @@ export const BoothPage: React.FC = () => {
         const finish = (fullShot: CapturedPhoto | null) => {
           if (cameraShotRef.current !== cameraShot) return; // paused or cancelled meanwhile
           cameraShotRef.current = null;
-          const shot = fullShot ?? capturePhoto(mirror, displayAspect);
+          const shot = fullShot ?? capturePhoto(displayAspect);
           finalizeCapture(shot && { ...shot, capturedAt: shutterAt }, true);
         };
         void cameraShot.then(finish, () => finish(null));
         return;
       }
 
-      finalizeCapture(capturePhoto(mirror, displayAspect), false);
+      finalizeCapture(capturePhoto(displayAspect), false);
     },
     [
       capturePhoto,
@@ -570,7 +552,6 @@ export const BoothPage: React.FC = () => {
       frame,
       frameSupportsIdol,
       markShotTimestamp,
-      mirror,
       recordCapture,
       setCountdownValue,
       setPhase,
@@ -608,7 +589,7 @@ export const BoothPage: React.FC = () => {
         () => {
           shutterLeadTimerRef.current = null;
           if (!usesUsbCamera()) return;
-          cameraShotRef.current = captureFullResFromGphoto(mirror, getDisplayAspect(slotIndex));
+          cameraShotRef.current = captureFullResFromGphoto(getDisplayAspect(slotIndex));
         },
         Math.max(0, timerSeconds * 1000 - gphotoStatusRef.current.shutterLeadMs),
       );
@@ -629,7 +610,6 @@ export const BoothPage: React.FC = () => {
       clearTimers,
       frame,
       getDisplayAspect,
-      mirror,
       performSingleCapture,
       setCountdownValue,
       setPhase,
@@ -656,7 +636,7 @@ export const BoothPage: React.FC = () => {
       const started = startSessionRecording({
         sessionId,
         stream: activeStream,
-        mirrored: mirror,
+        mirrored: false,
         cameraSettings,
         measuredFpsHint: liveFpsSnapshot?.measuredFps ?? 0,
       });
@@ -891,7 +871,6 @@ export const BoothPage: React.FC = () => {
               playsInline
               muted
               aria-label={id.booth.liveVideoAria}
-              style={{ transform: mirror ? 'scaleX(-1)' : undefined }}
               className={`h-full w-full object-cover transition-opacity duration-200 ${isReady ? 'opacity-100' : 'opacity-0'
                 }`}
             />
@@ -1005,35 +984,13 @@ export const BoothPage: React.FC = () => {
               />
             </div>
 
-            {/* TOP-CENTER OVERLAY TOOLBAR: Simple Real-Photobox Controls (Mirror | Foto Bareng Idol) */}
+            {/* TOP-CENTER OVERLAY TOOLBAR: Foto Bareng Idol */}
             {!sessionRunning && (
               <div
                 aria-label={id.booth.overlayControlsAria}
                 className="absolute left-1/2 top-3.5 z-30 flex -translate-x-1/2 items-center gap-2 bg-[#071829]/82 p-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.42)] backdrop-blur-md"
               >
-                {/* 1. Mirror Toggle Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    playBrickSnap(soundEnabled);
-                    setMirror(!mirror);
-                  }}
-                  aria-pressed={mirror}
-                  aria-label={mirror ? id.booth.mirrorOnAria : id.booth.mirrorOffAria}
-                  title={mirror ? id.booth.mirrorOnTitle : id.booth.mirrorOffTitle}
-                  className={`plastic-grain inline-flex h-9 items-center gap-1.5 px-3 text-xs font-extrabold uppercase tracking-wider transition-colors ${mirror
-                    ? 'bg-[#219B20] text-[#FFF9EB] hover:bg-[#27B226]'
-                    : 'bg-[#3A4D5E] text-[#D7E4F0] hover:bg-[#495F73]'
-                    }`}
-                >
-                  <FlipHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{id.booth.mirror}</span>
-                  <span className="bg-black/25 px-1.5 py-0.5 font-mono text-[10px]">
-                    {mirror ? id.booth.mirrorOn : id.booth.mirrorOff}
-                  </span>
-                </button>
-
-                {/* 2. Foto Bareng Idol Floating Panel Trigger */}
+                {/* Foto Bareng Idol Floating Panel Trigger */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1390,7 +1347,6 @@ export const BoothPage: React.FC = () => {
           streamRef={streamRef}
           cameraSettings={cameraSettings}
           getLiveFpsSnapshot={getLiveFpsSnapshot}
-          mirror={mirror}
         />
       )}
     </main>

@@ -22,7 +22,6 @@ export interface SyncedPublicSettings {
   qrisEnabled: boolean;
   cashEnabled: boolean;
   maintenanceMode: boolean;
-  cameraMirrorEnabled?: boolean;
 }
 
 export interface SyncedFrameSlot {
