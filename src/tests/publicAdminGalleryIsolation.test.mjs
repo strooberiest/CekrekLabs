@@ -594,6 +594,92 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(expiredItem.localPath).toBeNull();
   });
 
+  it('allows only SUPER_ADMIN to delete one selected gallery and preserves every other gallery', async () => {
+    const superUser = await createAdminUser({
+      username: 'gallery_owner',
+      password: 'OwnerStrongPassword!99',
+      displayName: 'Gallery Owner',
+      role: 'SUPER_ADMIN',
+    });
+    await createAdminUser({
+      username: 'gallery_cashier',
+      password: 'CashierStrongPassword!99',
+      displayName: 'Gallery Cashier',
+      role: 'OPERATOR',
+      actor: superUser,
+    });
+
+    const login = async (username, password) => {
+      const response = await dispatchHttp(adminServer, {
+        method: 'POST',
+        url: '/api/admin/auth/login',
+        body: { username, password },
+      });
+      return String(response.headers['set-cookie'] || '').split(';')[0];
+    };
+    const ownerCookie = await login('gallery_owner', 'OwnerStrongPassword!99');
+    const cashierCookie = await login('gallery_cashier', 'CashierStrongPassword!99');
+
+    const createGalleryFixture = (sessionId) => {
+      const token = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = hashGalleryToken(token);
+      const sessionDir = path.join(galleryDir, 'sessions', sessionId);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(path.join(sessionDir, 'digital.png'), Buffer.from('photo'));
+      const recordPath = path.join(galleryDir, 'galleries', `${tokenHash}.json`);
+      fs.writeFileSync(
+        recordPath,
+        JSON.stringify({
+          galleryToken: token,
+          tokenHash,
+          sessionId,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 86_400_000,
+          galleryStatus: 'active',
+          uploadStatus: 'ready',
+          assets: [],
+        }),
+      );
+      return { tokenHash, sessionDir, recordPath };
+    };
+
+    const target = createGalleryFixture('sess-delete-target');
+    const survivor = createGalleryFixture('sess-delete-survivor');
+
+    const denied = await dispatchHttp(adminServer, {
+      method: 'DELETE',
+      url: `/api/admin/galleries/${target.tokenHash}`,
+      headers: { cookie: cashierCookie },
+    });
+    expect(denied.status).toBe(403);
+    expect(fs.existsSync(target.recordPath)).toBe(true);
+
+    const deleted = await dispatchHttp(adminServer, {
+      method: 'DELETE',
+      url: `/api/admin/galleries/${target.tokenHash}`,
+      headers: { cookie: ownerCookie },
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.json()).toEqual({ ok: true });
+    expect(fs.existsSync(target.recordPath)).toBe(false);
+    expect(fs.existsSync(target.sessionDir)).toBe(false);
+    expect(fs.existsSync(survivor.recordPath)).toBe(true);
+    expect(fs.existsSync(survivor.sessionDir)).toBe(true);
+  });
+
+  it('mounts gallery storage writable only in admin-api so authenticated deletion can work', () => {
+    const compose = fs.readFileSync(
+      path.resolve(process.cwd(), 'deploy/docker-compose.services.yml'),
+      'utf8',
+    );
+    const adminBlock = compose.split(/^  gallery-api:/m)[0];
+    const galleryBlock = compose.split(/^  gallery-api:/m)[1];
+
+    expect(adminBlock).toMatch(/HOST_GALLERY_HDD_DIR[^\n]*:\/app\/\.gallery-runtime(?:\s|$)/);
+    expect(adminBlock).not.toMatch(/HOST_GALLERY_HDD_DIR[^\n]*:\/app\/\.gallery-runtime:ro/);
+    expect(galleryBlock).toMatch(/HOST_GALLERY_HDD_DIR[^\n]*:\/app\/\.gallery-runtime:ro/);
+  });
+
   it('strictly blocks all booth, camera, printer, media, SMTP, and internal payment routes on BOTH public servers', async () => {
     const blockedRoutes = [
       ['GET', '/api/booth/health'],

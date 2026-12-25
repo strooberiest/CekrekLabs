@@ -35,9 +35,8 @@ services:
       - ${HOST_ADMIN_RUNTIME_DIR:?Set HOST_ADMIN_RUNTIME_DIR}:/app/.admin-runtime
       # Dedicated payment-order runtime: only the CASH bridge can create unique order files here.
       - ${HOST_PAYMENT_RUNTIME_DIR:?Set HOST_PAYMENT_RUNTIME_DIR}:/app/.payment-runtime
-      # Optional: mount dedicated gallery folder read-only for metadata visibility
-      # (change to :rw ONLY if SUPER_ADMIN remote physical deletion is required)
-      - ${HOST_GALLERY_HDD_DIR:?Set HOST_GALLERY_HDD_DIR}:/app/.gallery-runtime:ro
+      # SUPER_ADMIN gallery deletion requires write access; the public gallery service below remains read-only.
+      - ${HOST_GALLERY_HDD_DIR:?Set HOST_GALLERY_HDD_DIR}:/app/.gallery-runtime
     networks:
       cekreklabs-internal:
         aliases:

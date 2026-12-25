@@ -48,6 +48,8 @@ export const AdminGalleriesPage: React.FC = () => {
   const [qrLoading, setQrLoading] = useState(false);
   const [printingHash, setPrintingHash] = useState<string | null>(null);
   const [printMsg, setPrintMsg] = useState<string | null>(null);
+  const [deletingHash, setDeletingHash] = useState<string | null>(null);
+  const [deleteMsg, setDeleteMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -120,6 +122,22 @@ export const AdminGalleriesPage: React.FC = () => {
     }
   };
 
+  const handleDelete = async (item: AdminGalleryItem) => {
+    if (deletingHash) return;
+    if (!window.confirm(`Hapus permanen galeri & seluruh file sesi ${item.sessionId}?`)) return;
+    setDeletingHash(item.tokenHash);
+    setDeleteMsg(null);
+    try {
+      await adminApi.deleteGallery(item.tokenHash);
+      await load();
+      setDeleteMsg(`Galeri sesi ${item.sessionId} berhasil dihapus.`);
+    } catch (err) {
+      setDeleteMsg(`Hapus gagal: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDeletingHash(null);
+    }
+  };
+
   const handleCopyUrl = useCallback(async (tokenHash: string, url: string) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -153,6 +171,14 @@ export const AdminGalleriesPage: React.FC = () => {
       {printMsg && (
         <p role="status" className="bg-blue-50 px-4 py-2.5 text-xs font-bold text-blue-900">
           {printMsg}
+        </p>
+      )}
+      {deleteMsg && (
+        <p
+          role="status"
+          className={`px-4 py-2.5 text-xs font-bold ${deleteMsg.startsWith('Hapus gagal:') ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'}`}
+        >
+          {deleteMsg}
         </p>
       )}
 
@@ -261,14 +287,12 @@ export const AdminGalleriesPage: React.FC = () => {
                         {isSuperAdmin && (
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (!window.confirm(`Hapus permanen galeri & seluruh file sesi ${g.sessionId}?`)) return;
-                              await adminApi.deleteGallery(g.tokenHash);
-                              await load();
-                            }}
-                            className="inline-flex items-center gap-1 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                            disabled={deletingHash !== null}
+                            onClick={() => void handleDelete(g)}
+                            className="inline-flex items-center gap-1 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:cursor-wait disabled:opacity-50"
                           >
-                            <Trash2 className="h-3 w-3" /> Hapus
+                            <Trash2 className="h-3 w-3" />{' '}
+                            {deletingHash === g.tokenHash ? 'Menghapus...' : 'Hapus'}
                           </button>
                         )}
                       </div>
