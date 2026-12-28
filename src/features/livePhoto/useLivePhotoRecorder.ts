@@ -51,10 +51,12 @@ export const PREFERRED_VIDEO_MIME_TYPES = [
 
 /**
  * On some laptops the hardware encoder keeps hold of the camera's pictures, so the preview
- * freezes as soon as recording starts. Such a laptop remembers which encoder did that.
+ * freezes as soon as recording starts. Such a laptop cools that encoder down briefly,
+ * then retries later instead of permanently losing Live Photo.
  */
 type EncoderFamily = 'h264' | 'other';
-const FROZEN_ENCODERS_KEY = 'cekreklabs-frozen-encoders';
+const FROZEN_ENCODERS_KEY = 'cekreklabs-frozen-encoders-v2';
+export const FROZEN_ENCODER_COOLDOWN_MS = 10 * 60 * 1000;
 const FREEZE_WATCH_MS = 3000;
 const FREEZE_LIMIT_MS = 1000;
 const FREEZE_CHECK_MS = 200;
@@ -64,8 +66,17 @@ const encoderFamily = (mime: string): EncoderFamily =>
 
 function getFrozenEncoders(): string[] {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(FROZEN_ENCODERS_KEY) ?? '[]');
-    return Array.isArray(stored) ? stored.map(String) : [];
+    const stored: unknown = JSON.parse(window.localStorage.getItem(FROZEN_ENCODERS_KEY) ?? '{}');
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return [];
+    const now = Date.now();
+    const active = Object.entries(stored as Record<string, unknown>)
+      .filter(
+        ([, frozenAt]) =>
+          typeof frozenAt === 'number' && now - frozenAt < FROZEN_ENCODER_COOLDOWN_MS,
+      )
+      .map(([family]) => family);
+    if (active.length === 0) window.localStorage.removeItem(FROZEN_ENCODERS_KEY);
+    return active;
   } catch {
     return [];
   }
@@ -73,8 +84,10 @@ function getFrozenEncoders(): string[] {
 
 function rememberFrozenEncoder(mime: string) {
   try {
-    const all = new Set([...getFrozenEncoders(), encoderFamily(mime)]);
-    window.localStorage.setItem(FROZEN_ENCODERS_KEY, JSON.stringify([...all]));
+    const now = Date.now();
+    const active = Object.fromEntries(getFrozenEncoders().map((family) => [family, now]));
+    active[encoderFamily(mime)] = now;
+    window.localStorage.setItem(FROZEN_ENCODERS_KEY, JSON.stringify(active));
   } catch {
     // Without storage the next recording is simply watched again.
   }
@@ -418,7 +431,7 @@ export function useLivePhotoRecorder(
         typeof MediaStream !== 'undefined' ? new MediaStream([videoTrack]) : stream;
 
       const mimeType = selectSupportedVideoMimeType();
-      // Every encoder froze this laptop's preview before: take photos without the live video.
+      // Every encoder is in a short freeze cooldown: keep the camera usable and retry next session.
       if (!mimeType && getFrozenEncoders().length > 0) return false;
       const targetBitrate = computeAdaptiveRecordingBitrate(actualHeight, videoBitsPerSecond);
       const recorderOpts: MediaRecorderOptions = {

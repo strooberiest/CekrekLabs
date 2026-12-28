@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { drawMirroredCameraPreview } from '../features/camera/photoOrientation';
+import {
+  CUSTOMER_OUTPUT_MIRRORED,
+  drawMirroredCameraPreview,
+} from '../features/camera/photoOrientation';
 
 function makeContext() {
   const calls: string[] = [];
@@ -38,5 +41,9 @@ describe('fixed mirrored camera preview orientation', () => {
       'drawImage',
       'restore',
     ]);
+  });
+
+  it('keeps saved originals, framed exports, print, and Live Photo in the original orientation', () => {
+    expect(CUSTOMER_OUTPUT_MIRRORED).toBe(false);
   });
 });

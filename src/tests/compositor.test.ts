@@ -114,6 +114,23 @@ describe('Cover-Crop Math & Filter Policy', () => {
     expect(ctx.restore).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the untouched original orientation when customer output mirroring is disabled', () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      drawImage: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const source = {} as CanvasImageSource;
+
+    drawCameraPhoto(ctx, source, { dx: 1, dy: 2, dw: 300, dh: 400 }, false, 500);
+
+    expect(ctx.translate).not.toHaveBeenCalled();
+    expect(ctx.scale).not.toHaveBeenCalled();
+    expect(ctx.drawImage).toHaveBeenCalledWith(source, 1, 2, 300, 400);
+  });
+
   it('renders the downloadable framed photo at 2x while retaining the 300-PPI print sheet', () => {
     expect(DIGITAL_SHEET_4R_WIDTH).toBe(2400);
     expect(DIGITAL_SHEET_4R_HEIGHT).toBe(3600);

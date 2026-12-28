@@ -21,6 +21,7 @@ import {
   isFrameCompatibleWithIdolOverlay,
 } from '../features/frames/manifest';
 import { useCamera } from '../features/camera/useCamera';
+import { CUSTOMER_OUTPUT_MIRRORED } from '../features/camera/photoOrientation';
 import {
   captureFullResFromGphoto,
   fetchGphotoCameraStatus,
@@ -636,7 +637,7 @@ export const BoothPage: React.FC = () => {
       const started = startSessionRecording({
         sessionId,
         stream: activeStream,
-        mirrored: true,
+        mirrored: CUSTOMER_OUTPUT_MIRRORED,
         cameraSettings,
         measuredFpsHint: liveFpsSnapshot?.measuredFps ?? 0,
       });

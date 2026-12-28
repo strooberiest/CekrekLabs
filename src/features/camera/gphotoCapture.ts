@@ -1,7 +1,7 @@
 import type { CapturedPhoto } from '../../types/frame';
 import { getCameraModel, type PreviewSource } from './cameraSettings';
 import { CAMERAS, findGrantedCamera, getShutterLeadMs, shootCamera } from './usbCamera';
-import { drawMirroredCameraPreview } from './photoOrientation';
+import { CUSTOMER_OUTPUT_MIRRORED, drawMirroredCameraPreview } from './photoOrientation';
 
 export interface GphotoCameraStatus {
   available: boolean;
@@ -197,7 +197,7 @@ export async function captureFullResFromGphoto(
         originalHeight: ih,
         width: outW,
         height: outH,
-        mirrored: true,
+        mirrored: CUSTOMER_OUTPUT_MIRRORED,
         source: 'camera',
         capturedAt: Date.now(),
       };

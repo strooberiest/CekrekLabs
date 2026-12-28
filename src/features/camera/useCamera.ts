@@ -3,7 +3,7 @@ import { fetchGphotoCameraStatus, NO_USB_CAMERA, pickPreviewDevice } from './gph
 import { getCameraModel, getPreviewSource } from './cameraSettings';
 import { openUsbPreview } from './cameraPreview';
 import { findGrantedCamera } from './usbCamera';
-import { drawMirroredCameraPreview } from './photoOrientation';
+import { CUSTOMER_OUTPUT_MIRRORED, drawMirroredCameraPreview } from './photoOrientation';
 import type { CapturedPhoto } from '../../types/frame';
 import { id } from '../../i18n';
 
@@ -433,7 +433,7 @@ export function useCamera(): UseCameraResult {
         originalHeight: vh,
         width: sw,
         height: sh,
-        mirrored: true,
+        mirrored: CUSTOMER_OUTPUT_MIRRORED,
         source: 'camera',
         capturedAt: Date.now(),
       };

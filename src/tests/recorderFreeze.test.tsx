@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  FROZEN_ENCODER_COOLDOWN_MS,
   selectSupportedVideoMimeType,
   useLivePhotoRecorder,
 } from '../features/livePhoto/useLivePhotoRecorder';
@@ -73,6 +74,12 @@ const pass = (ms: number, pictures: boolean) =>
   });
 
 describe('a recorder that freezes the preview', () => {
+  it('does not let the legacy permanent encoder blacklist disable Live Photo forever', () => {
+    localStorage.setItem('cekreklabs-frozen-encoders', JSON.stringify(['h264', 'other']));
+
+    expect(record().started).toBe(true);
+  });
+
   it('keeps recording while pictures arrive, also when they stop after the watch', () => {
     const { result, video } = record();
     pass(3500, true);
@@ -89,7 +96,7 @@ describe('a recorder that freezes the preview', () => {
     expect(result.current.isRecording).toBe(true);
   });
 
-  it('is stopped, and the next photo uses another encoder, then none', () => {
+  it('temporarily falls back to another encoder when the first one freezes', () => {
     const first = record();
     pass(300, true);
     pass(1500, false);
@@ -101,5 +108,8 @@ describe('a recorder that freezes the preview', () => {
     expect(record().started).toBe(true);
     pass(1500, false);
     expect(record().started).toBe(false);
+
+    vi.setSystemTime(Date.now() + FROZEN_ENCODER_COOLDOWN_MS + 1);
+    expect(record().started).toBe(true);
   });
 });

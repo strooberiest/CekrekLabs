@@ -5,6 +5,13 @@ export interface PreviewSourceRect {
   sh: number;
 }
 
+/**
+ * Customer files follow the untouched camera/original orientation. The live and
+ * confirmation previews may stay mirror-like for posing, but final frame,
+ * print, gallery originals, and Live Photo must agree with the original file.
+ */
+export const CUSTOMER_OUTPUT_MIRRORED = false;
+
 /** Draws the customer-facing camera preview in a fixed mirror orientation. */
 export function drawMirroredCameraPreview(
   ctx: CanvasRenderingContext2D,
