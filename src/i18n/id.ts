@@ -342,7 +342,8 @@ export const id = {
     disabledInSlot: (slot: number) => `Nonaktif di Foto #${slot}`,
     toggleEnabledAria: (slot: number) => `Aktifkan atau nonaktifkan Idol di Foto #${slot}`,
     editingSlotHeader: (slot: number, total: number) => `Foto #${slot} dari ${total}`,
-    slotOnlyHint: (slot: number) => `Perubahan ini hanya berlaku untuk Foto #${slot}.`,
+    slotOnlyHint: (slot: number) =>
+      `Pilih member mengisi semua foto; pengaturan pose di bawah hanya Foto #${slot}.`,
     hiddenInSlot: (slot: number) => `Idol tidak dipakai di Foto #${slot}.`,
     noIdolHint: 'Belum ada Idol dipilih · Foto sendiri atau pilih grup & member di atas.',
     closePanelAria: 'Tutup panel Idol',

@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
 import { fetchIdolManifest } from '../services/idolManifest';
 import { useIdolStore } from '../store/idolStore';
-import type { IdolGroup, IdolManifest } from '../types/idol';
+import type { IdolManifest } from '../types/idol';
 import { fetchCatalogSync } from '../../catalog/catalogSync';
+import { mergeAdminIdolPackages } from '../services/adminIdolPackages';
 
 let inFlightPromise: Promise<IdolManifest> | null = null;
 
@@ -26,55 +27,7 @@ export function useIdolManifest() {
       ])
         .then(([data, synced]) => {
           if (synced?.customIdols?.length) {
-            const groupsById = new Map<string, IdolGroup>(
-              data.groups.map((g) => [g.id, { ...g, members: [...g.members] }]),
-            );
-            for (const ci of synced.customIdols) {
-              const gId = `admin-${ci.groupName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'custom'}`;
-              const existingGrp = groupsById.get(gId);
-              const grp: IdolGroup = existingGrp ?? {
-                id: gId,
-                name: ci.groupName || 'Custom Idol',
-                category: 'Custom',
-                thumbnail: ci.publicUrl,
-                memberCount: 0,
-                members: [],
-              };
-              if (!existingGrp) {
-                groupsById.set(gId, grp);
-              }
-              grp.members.push({
-                id: ci.id,
-                name: ci.name,
-                groupId: gId,
-                groupName: grp.name,
-                thumbnail: ci.publicUrl,
-                tags: [ci.name.toLowerCase(), grp.name.toLowerCase(), 'admin'],
-                defaultPosition: {
-                  x: ci.defaultX ?? 0.72,
-                  y: ci.defaultY ?? 0.56,
-                  scale: ci.defaultScale || 0.72,
-                  flipped: false,
-                  rotation: 0,
-                  opacity: 1,
-                  enabled: true,
-                },
-                poses: [
-                  {
-                    id: `${ci.id}-pose-1`,
-                    name: ci.name,
-                    src: ci.publicUrl,
-                    width: 800,
-                    height: 1200,
-                  },
-                ],
-              });
-              grp.memberCount = grp.members.length;
-            }
-            const merged: IdolManifest = {
-              ...data,
-              groups: Array.from(groupsById.values()),
-            };
+            const merged = mergeAdminIdolPackages(data, synced.customIdols);
             setManifest(merged);
             return merged;
           }

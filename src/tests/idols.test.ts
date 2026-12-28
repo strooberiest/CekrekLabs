@@ -9,6 +9,10 @@ import {
   validateIdolManifest,
 } from '../features/idols/services/idolManifest';
 import {
+  mergeAdminIdolPackages,
+  parseAdminIdolPoseName,
+} from '../features/idols/services/adminIdolPackages';
+import {
   assignPosesForSlots,
   clampIdolOverlay,
   DEFAULT_IDOL_POSITION,
@@ -103,6 +107,84 @@ describe('Idol manifest validation', () => {
     expect(findGroupById(SAMPLE_MANIFEST, 'aespa')?.name).toBe('aespa');
     expect(findMemberByIds(SAMPLE_MANIFEST, 'aespa', 'winter')?.name).toBe('Winter');
     expect(findMemberByIds(SAMPLE_MANIFEST, 'aespa', 'unknown')).toBeUndefined();
+  });
+});
+
+describe('Admin idol pose packages', () => {
+  const adminPose = (id: string, name: string, groupName = 'CORTIS', sortOrder = 0) => ({
+    id,
+    name,
+    groupName,
+    publicUrl: `/api/admin/uploads/idols/${id}.png`,
+    defaultScale: 0.72,
+    defaultX: 0.72,
+    defaultY: 0.56,
+    sortOrder,
+  });
+
+  it('recognizes plain and dash-separated numeric pose suffixes without splitting hyphenated names', () => {
+    expect(parseAdminIdolPoseName('Seonghyeon Pose 3')).toEqual({
+      memberName: 'Seonghyeon',
+      poseNumber: 3,
+    });
+    expect(parseAdminIdolPoseName('Kim Ji Won — Pose 1')).toEqual({
+      memberName: 'Kim Ji Won',
+      poseNumber: 1,
+    });
+    expect(parseAdminIdolPoseName('Ye-on Pose 2')).toEqual({
+      memberName: 'Ye-on',
+      poseNumber: 2,
+    });
+  });
+
+  it('turns one Admin row per pose into one member package and fills a four-slot frame atomically', () => {
+    const merged = mergeAdminIdolPackages(
+      { version: 1, generatedAt: '', groups: [] },
+      [
+        adminPose('seong-3', 'Seonghyeon Pose 3'),
+        adminPose('martin-2', 'Martin Pose 2'),
+        adminPose('seong-1', 'Seonghyeon Pose 1'),
+        adminPose('martin-1', 'Martin Pose 1'),
+        adminPose('seong-2', 'Seonghyeon Pose 2'),
+      ],
+    );
+    const group = merged.groups[0];
+    expect(group.name).toBe('CORTIS');
+    expect(group.memberCount).toBe(2);
+    expect(group.members.map((member) => member.name).sort()).toEqual(['Martin', 'Seonghyeon']);
+
+    const seonghyeon = group.members.find((member) => member.name === 'Seonghyeon');
+    expect(seonghyeon?.poses.map((pose) => pose.name)).toEqual(['Pose 1', 'Pose 2', 'Pose 3']);
+    useIdolStore.getState().resetIdolSession();
+    useIdolStore.getState().selectMemberAndInit(seonghyeon!, 4);
+    expect([0, 1, 2, 3].map((slot) => useIdolStore.getState().slotOverlays[slot]?.poseId)).toEqual([
+      'seong-1',
+      'seong-2',
+      'seong-3',
+      'seong-1',
+    ]);
+  });
+
+  it('deduplicates matching pose numbers and prefers an explicit custom upload over managed built-in data', () => {
+    const merged = mergeAdminIdolPackages(
+      { version: 1, generatedAt: '', groups: [] },
+      [
+        adminPose('builtin-idol-kim-1', 'Kim Ji Won — Pose 1', 'Kim Ji Won', 100),
+        adminPose('custom-kim-1', 'Kim Ji Won Pose 1', 'Kim Ji Won', 0),
+        adminPose('builtin-idol-kim-2', 'Kim Ji Won — Pose 2', 'Kim Ji Won', 101),
+        adminPose('builtin-idol-kim-3', 'Kim Ji Won — Pose 3', 'Kim Ji Won', 102),
+        adminPose('builtin-idol-kim-4', 'Kim Ji Won — Pose 4', 'Kim Ji Won', 103),
+      ],
+    );
+    const member = merged.groups[0].members[0];
+    expect(member.name).toBe('Kim Ji Won');
+    expect(member.poses).toHaveLength(4);
+    expect(member.poses.map((pose) => pose.id)).toEqual([
+      'custom-kim-1',
+      'builtin-idol-kim-2',
+      'builtin-idol-kim-3',
+      'builtin-idol-kim-4',
+    ]);
   });
 });
 
