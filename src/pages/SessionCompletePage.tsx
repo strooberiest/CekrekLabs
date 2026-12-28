@@ -541,6 +541,15 @@ export const SessionCompletePage: React.FC = () => {
               if (sessionToken) {
                 void handleRetryGallery();
               } else {
+                // No booth session exists yet: Review deliberately withheld submission
+                // while overtime was unpaid. Clear its optimistic `preparing` marker so
+                // the auto-resume path is not mistaken for a duplicate print job.
+                setPrintJob({
+                  status: 'idle',
+                  completionConfirmed: false,
+                  error: null,
+                  message: '',
+                });
                 navigate('/review', {
                   replace: true,
                   state: { resumePrintAfterOvertime: true },

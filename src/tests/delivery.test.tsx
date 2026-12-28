@@ -182,6 +182,15 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
       overtimePaymentStatus: 'required',
       overtimeFee: 5000,
     });
+    // Review already composed the sheet before discovering that overtime must be paid.
+    // This was previously left as `preparing`, so Review's duplicate guard skipped the
+    // resumed submission and sent the customer straight back to /complete forever.
+    useSessionStore.getState().setPrintJob({
+      status: 'preparing',
+      completionConfirmed: false,
+      error: null,
+      message: 'Menyiapkan cetak foto...',
+    });
 
     vi.spyOn(paymentApi, 'createOrResumeOvertimeOrder').mockResolvedValue({
       alreadyPaid: true,
@@ -225,6 +234,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
     expect(screen.getByTestId('review-route-state')).toHaveTextContent(
       '"resumePrintAfterOvertime":true',
     );
+    expect(useSessionStore.getState().printJob.status).toBe('idle');
   });
 
   it('renders minimalist Private QR Gallery (/gallery/:token) with ordered thumbnails, viewer navigation, Download Semua ZIP, and expired state', async () => {
