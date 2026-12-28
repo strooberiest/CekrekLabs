@@ -19,7 +19,10 @@ describe('laptop auto-print dispatch ordering', () => {
       overtimeGate,
     );
 
-    expect(overtimeGate).toBeGreaterThan(-1);
+    const authoritativeCheck = reviewSource.indexOf('await stopSessionTimerOnBackend({');
+    expect(authoritativeCheck).toBeGreaterThan(-1);
+    expect(overtimeGate).toBeGreaterThan(authoritativeCheck);
+    expect(reviewSource).toContain('localOvertimePaymentLocked || timerResult.blockedByOvertime');
     expect(localPrint).toBeGreaterThan(overtimeGate);
     expect(galleryUpload).toBeGreaterThan(localPrint);
   });

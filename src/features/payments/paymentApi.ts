@@ -310,21 +310,23 @@ export async function stopSessionTimerOnBackend(params: {
   orderId?: string | null;
   paidSessionToken?: string | null;
   sessionId?: string | null;
-}): Promise<void> {
-  try {
-    if (!params.orderId && !params.sessionId) return;
-    await fetch('/api/payments/session/stop-timer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: params.orderId ?? null,
-        paidSessionToken: params.paidSessionToken ?? null,
-        sessionId: params.sessionId ?? null,
-      }),
-    });
-  } catch {
-    // Best-effort backend timer stop
+}): Promise<{ blockedByOvertime: boolean }> {
+  if (!params.orderId && !params.sessionId) return { blockedByOvertime: false };
+  const res = await fetch('/api/payments/session/stop-timer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      orderId: params.orderId ?? null,
+      paidSessionToken: params.paidSessionToken ?? null,
+      sessionId: params.sessionId ?? null,
+    }),
+  });
+  const data = await res.json().catch(() => ({})) as { code?: string; error?: string };
+  if (res.status === 402 && data.code === 'OVERTIME_PAYMENT_REQUIRED') {
+    return { blockedByOvertime: true };
   }
+  if (!res.ok) throw new Error(data.error || 'Gagal memvalidasi pembayaran sebelum cetak.');
+  return { blockedByOvertime: false };
 }
 
 export async function consumePaidSessionOnBackend(params: {
@@ -332,19 +334,19 @@ export async function consumePaidSessionOnBackend(params: {
   paidSessionToken?: string | null;
   sessionId?: string | null;
 }): Promise<void> {
-  try {
-    if (!params.orderId && !params.sessionId) return;
-    await fetch('/api/payments/session/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: params.orderId ?? null,
-        paidSessionToken: params.paidSessionToken ?? null,
-        sessionId: params.sessionId ?? null,
-      }),
-    });
-  } catch {
-    // Best-effort consumption notification
+  if (!params.orderId && !params.sessionId) return;
+  const res = await fetch('/api/payments/session/consume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      orderId: params.orderId ?? null,
+      paidSessionToken: params.paidSessionToken ?? null,
+      sessionId: params.sessionId ?? null,
+    }),
+  });
+  const data = await res.json().catch(() => ({})) as { consumed?: boolean; error?: string };
+  if (!res.ok || data.consumed !== true) {
+    throw new Error('Sesi belum dapat ditutup. Periksa pembayaran overtime dan coba lagi; hasil foto tetap dipertahankan.');
   }
 }
 

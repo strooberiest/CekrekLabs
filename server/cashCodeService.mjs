@@ -165,7 +165,8 @@ export async function createCashPaymentCode({
     const bridge = paymentBridge || (await loadDefaultPaymentBridge());
     const targetOrder = bridge
       .getAllPaymentOrdersSnapshot()
-      .find((order) => order.paidSessionId === normalizedTargetSessionId);
+      .find((order) => order.paidSessionId === normalizedTargetSessionId &&
+        order.transactionType !== 'OVERTIME' && order.packageId !== 'OVERTIME' && !order.parentOrderId);
     const sessionIsAuthorized = Boolean(
       targetOrder &&
         !targetOrder.sessionConsumed &&
@@ -181,7 +182,8 @@ export async function createCashPaymentCode({
     }
     if (
       normalizedPkg === 'OVERTIME' &&
-      ['PAID', 'WAIVED'].includes(String(targetOrder.overtimeFeeStatus || '').toUpperCase())
+      (['paid', 'waived'].includes(targetOrder.overtimePaymentStatus) ||
+        ['PAID', 'WAIVED'].includes(String(targetOrder.overtimeFeeStatus || '').toUpperCase()))
     ) {
       throw Object.assign(new Error('Biaya overtime untuk sesi ini sudah diselesaikan.'), {
         statusCode: 409,

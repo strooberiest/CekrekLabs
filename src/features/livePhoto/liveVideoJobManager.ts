@@ -130,6 +130,10 @@ async function waitForSessionToken(sessionId: string, timeoutMs = 10_000): Promi
 /**
  * Cancels any running background MP4 job (e.g. when returning home / starting a new customer session).
  */
+export function hasActiveLiveVideoJob(sessionId: string): boolean {
+  return Boolean(activeJob && !activeJob.cancelled && activeJob.sessionId === sessionId);
+}
+
 export function cancelActiveLiveVideoJob(onlySessionId?: string): void {
   if (!activeJob) return;
   if (onlySessionId && activeJob.sessionId !== onlySessionId) return;

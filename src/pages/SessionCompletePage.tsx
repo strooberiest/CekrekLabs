@@ -30,6 +30,7 @@ import {
   type BoothGallerySummary,
 } from '../features/delivery/boothApi';
 import { consumePaidSessionOnBackend } from '../features/payments/paymentApi';
+import { hasActiveLiveVideoJob } from '../features/livePhoto/liveVideoJobManager';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import { useSessionStore } from '../state/session';
 
@@ -83,6 +84,7 @@ export const SessionCompletePage: React.FC = () => {
   const [retrying, setRetrying] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
   const [overtimeModalOpen, setOvertimeModalOpen] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
 
   const overtimeSettled =
     selectedPackage?.overtimePaymentStatus === 'paid' ||
@@ -90,14 +92,12 @@ export const SessionCompletePage: React.FC = () => {
   const overtimeThresholdSec =
     selectedPackage?.overtimePaymentThresholdSeconds ?? OVERTIME_PAYMENT_THRESHOLD_SECONDS;
   const stoppedOrNowMs = selectedPackage?.timerStoppedAt ?? Date.now();
-  const overtimeElapsedAtFinish = selectedPackage
-    ? Math.max(0, Math.floor((stoppedOrNowMs - selectedPackage.expiresAt) / 1000))
-    : 0;
   const isOvertimeUnpaid = Boolean(
     selectedPackage &&
       !overtimeSettled &&
       (selectedPackage.overtimePaymentStatus === 'required' ||
-        overtimeElapsedAtFinish > overtimeThresholdSec),
+        selectedPackage.overtimePaymentStatus === 'pending' ||
+        stoppedOrNowMs - selectedPackage.expiresAt > overtimeThresholdSec * 1000),
   );
   const totalUsageSeconds = selectedPackage
     ? Math.max(0, Math.floor((stoppedOrNowMs - selectedPackage.selectedAt) / 1000))
@@ -124,7 +124,9 @@ export const SessionCompletePage: React.FC = () => {
         if (!active) return;
         // The server cannot see a printer that is connected to this laptop.
         if (getPrintTarget() === 'server') setPrintJob(res.session.printJob);
-        if (res.session.liveVideoJob) {
+        // The browser may still be compositing the framed MP4 after the server
+        // finishes its raw MP4. Never overwrite that active job with server idle/ready.
+        if (res.session.liveVideoJob && !hasActiveLiveVideoJob(sessionId)) {
           setLiveVideoJob(res.session.liveVideoJob);
         }
         if (res.session.gifStatus) {
@@ -172,6 +174,7 @@ export const SessionCompletePage: React.FC = () => {
     gifStatus === 'encoding' ||
     isLiveVideoEncoding;
   const isGalleryReady = Boolean(gallery && gallery.uploadStatus === 'ready' && gallery.assetCount > 0);
+  const canFinish = !isOvertimeUnpaid && isGalleryReady && !isMediaEncoding;
 
   useEffect(() => {
     if (!qrTargetUrl || !isGalleryReady) {
@@ -233,17 +236,23 @@ export const SessionCompletePage: React.FC = () => {
   const handleFinishAndReturnHome = async () => {
     // The framed MP4 is rendered in this browser. Resetting the session while it is
     // active revokes its source blobs and changes sessionId, cancelling the job.
-    if (isLiveVideoEncoding) return;
-    // Mark single-use payment consumed & reset booth UI for next customer WITHOUT deleting this customer's 7-day gallery!
+    if (!canFinish) return;
+    // A rejected consume must leave all browser photo state intact.
+    setFinishError(null);
+    try {
+      if (selectedPackage?.orderId && selectedPackage?.paidSessionToken) {
+        await consumePaidSessionOnBackend({
+          orderId: selectedPackage.orderId,
+          paidSessionToken: selectedPackage.paidSessionToken,
+          sessionId,
+        });
+      }
+    } catch (err) {
+      setFinishError(err instanceof Error ? err.message : 'Sesi belum dapat ditutup. Hasil foto tetap dipertahankan.');
+      return;
+    }
     if (sessionId && sessionToken) {
       void notifySessionClosed(sessionId, sessionToken);
-    }
-    if (selectedPackage?.orderId && selectedPackage?.paidSessionToken) {
-      await consumePaidSessionOnBackend({
-        orderId: selectedPackage.orderId,
-        paidSessionToken: selectedPackage.paidSessionToken,
-        sessionId,
-      });
     }
     resetIdolSession();
     resetSession();
@@ -255,6 +264,7 @@ export const SessionCompletePage: React.FC = () => {
       data-testid="session-complete-page"
       className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-5 p-4 sm:p-6"
     >
+      {finishError && <div role="alert" className="w-full bg-red-100 p-4 font-bold text-red-800">{finishError}</div>}
       {/* Header Banner */}
       <div className="text-center">
         <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight text-[#FFCC13] drop-shadow-[0_3px_6px_rgba(4,24,44,0.55)] sm:text-4xl">
@@ -463,7 +473,7 @@ export const SessionCompletePage: React.FC = () => {
             <BrickButton
               testId="complete-return-home-btn"
               label={
-                isLiveVideoEncoding
+                isMediaEncoding
                   ? 'Tunggu Live Photo Selesai...'
                   : 'Selesai & Kembali ke Beranda'
               }
@@ -471,7 +481,7 @@ export const SessionCompletePage: React.FC = () => {
               studCount={6}
               studRows={1}
               size="md"
-              disabled={isLiveVideoEncoding}
+              disabled={!canFinish}
               icon={
                 isLiveVideoEncoding ? (
                   <Loader2 className="h-5 w-5 animate-spin" />

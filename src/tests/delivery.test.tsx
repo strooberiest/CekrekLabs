@@ -7,6 +7,7 @@ import { useSessionStore } from '../state/session';
 import { useIdolStore } from '../features/idols/store/idolStore';
 import type { CapturedPhoto } from '../types/frame';
 import * as paymentApi from '../features/payments/paymentApi';
+import * as liveVideoJobs from '../features/livePhoto/liveVideoJobManager';
 
 function ReviewRouteProbe() {
   const location = useLocation();
@@ -42,6 +43,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('preserves EVERY original capture (accepted, rejected, retaken, removed) in captureHistory without deleting originals', () => {
@@ -235,6 +237,59 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
       '"resumePrintAfterOvertime":true',
     );
     expect(useSessionStore.getState().printJob.status).toBe('idle');
+  });
+
+  it('keeps a pending surcharge modal mounted at the frozen threshold and forbids finishing without gallery', async () => {
+    const now = Date.now();
+    useSessionStore.getState().activatePaidSession({
+      sessionId: 'bp-pending-threshold', packageId: 'BASIC', price: 27000,
+      durationSeconds: 600, filterEnabled: false, orderId: 'ord-pending-threshold',
+      externalId: 'ext-pending', fintarTransactionId: 'txn-pending',
+      paidSessionToken: 'test-paid-token', sessionStartedAt: now - 900100,
+      sessionExpiresAt: now - 300100,
+    });
+    useSessionStore.getState().stopSessionTimer();
+    useSessionStore.getState().setOvertimePaymentState({ overtimePaymentStatus: 'pending' });
+    vi.spyOn(paymentApi, 'createOrResumeOvertimeOrder').mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><SessionCompletePage /></MemoryRouter>);
+    expect(await screen.findByTestId('overtime-payment-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('complete-return-home-btn')).toBeDisabled();
+  });
+
+  it('does not replace browser framed rendering with the server raw-video ready status', async () => {
+    vi.spyOn(liveVideoJobs, 'hasActiveLiveVideoJob').mockReturnValue(true);
+    useSessionStore.getState().setSessionToken('test-browser-render-token');
+    useSessionStore.getState().setLiveVideoJob({ status: 'rendering', progress: 35 });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ session: {
+      printJob: useSessionStore.getState().printJob,
+      gifStatus: 'ready', liveVideoJob: { status: 'ready', progress: 100 },
+      gallery: { uploadStatus: 'ready', assetCount: 1, publicHostConfigured: false },
+    } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MemoryRouter><SessionCompletePage /></MemoryRouter>);
+    await screen.findByTestId('gallery-ready-badge');
+    expect(useSessionStore.getState().liveVideoJob.status).toBe('rendering');
+    expect(screen.getByTestId('complete-return-home-btn')).toBeDisabled();
+  });
+
+  it('accepts terminal backend video status when no browser job owns the session', async () => {
+    useSessionStore.getState().setSessionToken('test-server-render-token');
+    useSessionStore.getState().setLiveVideoJob({ status: 'encoding', progress: 35 });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ session: {
+      printJob: useSessionStore.getState().printJob,
+      gifStatus: 'ready', liveVideoJob: { status: 'ready', progress: 100 },
+      gallery: { uploadStatus: 'ready', assetCount: 1, publicHostConfigured: false },
+    } }) }));
+    render(<MemoryRouter><SessionCompletePage /></MemoryRouter>);
+    await screen.findByTestId('gallery-ready-badge');
+    expect(useSessionStore.getState().liveVideoJob.status).toBe('ready');
+    expect(screen.getByTestId('complete-return-home-btn')).not.toBeDisabled();
+  });
+
+  it('cannot reset sources while GIF/gallery is still preparing, even before Live Photo starts', () => {
+    render(<MemoryRouter><SessionCompletePage /></MemoryRouter>);
+    expect(screen.getByText('Memproses GIF & Live Photo MP4...')).toBeInTheDocument();
+    expect(screen.getByTestId('complete-return-home-btn')).toBeDisabled();
   });
 
   it('renders minimalist Private QR Gallery (/gallery/:token) with ordered thumbnails, viewer navigation, Download Semua ZIP, and expired state', async () => {

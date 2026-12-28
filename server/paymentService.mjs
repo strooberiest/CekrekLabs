@@ -1012,7 +1012,7 @@ export function verifyAndBindPaidOrderForBoothSession({
 export function stopPaidSessionTimer({ orderId, paidSessionToken, boothSessionId }) {
   const cfg = getPaymentConfig();
   const order = orderId ? loadOrderById(orderId) : null;
-  if (!order) return null;
+  if (!order || !isOrderSessionAuthorized(order) || order.sessionConsumed) return null;
   const authorizedByToken =
     paidSessionToken && verifyHashedToken(order.paidSessionTokenHash, paidSessionToken);
   const authorizedByBooth = boothSessionId && order.boundBoothSessionId === boothSessionId;
@@ -1047,12 +1047,8 @@ export function consumePaidOrderForSession({ orderId, paidSessionToken, boothSes
   if (!order) {
     if (boothSessionId) {
       const matched = listAllOrders().find((o) => o.boundBoothSessionId === boothSessionId);
-      if (matched && !matched.sessionConsumed) {
-        matched.sessionConsumed = true;
-        matched.consumedAt = Date.now();
-        matched.paidSessionPlainToken = null;
-        saveOrder(matched);
-        return true;
+      if (matched) {
+        return consumePaidOrderForSession({ orderId: matched.orderId, boothSessionId });
       }
     }
     return false;
@@ -1064,6 +1060,10 @@ export function consumePaidOrderForSession({ orderId, paidSessionToken, boothSes
   if (!authorizedByToken && !authorizedByBooth) {
     return false;
   }
+
+  // Completion must not make an unpaid surcharge impossible to settle. Apply
+  // the same invariant to explicit consume and booth-close callers.
+  if (evaluateOvertimePaymentRequirement(order).overtimeRequired) return false;
 
   if (!order.sessionConsumed) {
     order.sessionConsumed = true;
@@ -2050,7 +2050,11 @@ export async function handlePaymentApiRequest(req, res) {
         paidSessionToken,
         boothSessionId: body.sessionId || null,
       });
-      if (result?.blockedByOvertime) {
+      if (!result) {
+        sendJson(res, 401, { ok: false, error: 'Token sesi berbayar tidak valid atau sesi sudah berakhir.' });
+        return true;
+      }
+      if (result.blockedByOvertime) {
         sendJson(res, 402, {
           ok: false,
           code: 'OVERTIME_PAYMENT_REQUIRED',
@@ -2630,7 +2634,9 @@ export function mintCashCodeBoothSession({
 
 function findOrderByPaidSessionId(sessionId) {
   if (!sessionId) return null;
-  return listAllOrders().find((o) => o.paidSessionId === sessionId) || null;
+  return listAllOrders().find((o) =>
+    o.paidSessionId === sessionId && o.transactionType !== 'OVERTIME' && o.packageId !== 'OVERTIME' && !o.parentOrderId,
+  ) || null;
 }
 
 export function unlockOvertimeViaCashCode({
@@ -2724,7 +2730,7 @@ export function isSessionOvertimeUnpaid(sessionId) {
   const cfg = getPaymentConfig();
   if (!cfg.paymentEnabled) return false;
   const evalResult = evaluateOvertimePaymentRequirement(target, cfg);
-  return Boolean(evalResult.overtimeRequired && evalResult.overtimePaymentStatus === 'required');
+  return Boolean(evalResult.overtimeRequired);
 }
 
 export function getAllPaymentOrdersSnapshot() {
@@ -2758,6 +2764,7 @@ export function waiveOvertimeForSession(sessionId, operatorLabel = 'Admin') {
   }
   const now = Date.now();
   target.overtimeFeeStatus = 'WAIVED';
+  target.overtimePaymentStatus = 'waived';
   target.overtimeWaivedBy = operatorLabel;
   target.overtimeWaivedAt = now;
   target.updatedAt = now;

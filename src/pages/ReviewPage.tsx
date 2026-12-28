@@ -278,12 +278,15 @@ export const ReviewPage: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [overtimeDeadlineMs, overtimeSettled]);
 
-  const isOvertimePaymentLocked = Boolean(
+  const localOvertimePaymentLocked = Boolean(
     selectedPackage &&
       selectedPackage.paymentStatus === 'paid' &&
-      !selectedPackage.timerStoppedAt &&
       !overtimeSettled &&
-      overtimeThresholdReached,
+      (selectedPackage.overtimePaymentStatus === 'required' ||
+        selectedPackage.overtimePaymentStatus === 'pending' ||
+        (selectedPackage.timerStoppedAt
+          ? selectedPackage.timerStoppedAt - selectedPackage.expiresAt > overtimeThresholdSec * 1000
+          : overtimeThresholdReached)),
   );
   const [inlineGroupId, setInlineGroupId] = useState('');
   const [previewBox, setPreviewBox] = useState<{ w: number; h: number }>({ w: 340, h: 520 });
@@ -672,13 +675,21 @@ export const ReviewPage: React.FC = () => {
     // Permanently stop the 15-minute session timer on Print confirmation (printing/encoding/email do not count toward session time)
     const activePkgForStop = useSessionStore.getState().selectedPackage;
     stopSessionTimer();
-    void stopSessionTimerOnBackend({
-      orderId: activePkgForStop?.orderId ?? null,
-      paidSessionToken: activePkgForStop?.paidSessionToken ?? null,
-      sessionId,
-    });
-
     try {
+      // Browser printing is a side effect too: wait for authoritative payment
+      // validation instead of racing a best-effort request against Chrome.
+      const timerResult = activePkgForStop?.orderId
+        ? await stopSessionTimerOnBackend({
+            orderId: activePkgForStop.orderId,
+            paidSessionToken: activePkgForStop.paidSessionToken,
+            sessionId,
+          })
+        : { blockedByOvertime: false };
+      const isOvertimePaymentLocked = localOvertimePaymentLocked || timerResult.blockedByOvertime;
+      if (isOvertimePaymentLocked) {
+        useSessionStore.getState().setOvertimePaymentState({ overtimePaymentStatus: 'required' });
+      }
+
       // 1) Render directly from untouched camera captures at the 2× archival
       // strip dimensions. Some legacy frame PNGs are only ~200px wide; output
       // dimensions must never be inherited from those low-resolution assets.

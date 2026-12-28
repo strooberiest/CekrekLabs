@@ -1355,10 +1355,13 @@ export async function handleBoothApiRequest(req, res) {
       const sessionId = sanitizeSessionId(sessionCloseMatch[1]);
       const record = sessionId ? loadSession(sessionId) : null;
       if (record && verifySessionToken(record, getHeaderSessionToken(req))) {
+        if (record.paymentOrderId && !consumePaidOrderForSession({ boothSessionId: sessionId })) {
+          sendJson(res, 409, { ok: false, error: 'Selesaikan pembayaran overtime sebelum mengakhiri sesi.' });
+          return true;
+        }
         record.customerClosed = true;
         record.customerClosedAt = Date.now();
         persistSession(record);
-        consumePaidOrderForSession({ boothSessionId: sessionId });
       }
       sendJson(res, 200, { ok: true });
       return true;
