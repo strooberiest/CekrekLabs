@@ -726,10 +726,22 @@ export const ReviewPage: React.FC = () => {
         message: id.printStatus.preparingDetail,
       });
 
-      // 4) Dispatch silent print job ONLY when overtime fee is settled (otherwise /complete locks print & QR until paid)
+      // 4) Dispatch print ONLY when overtime is settled. Laptop printing must not wait for
+      // the much larger gallery/MP4 upload to cross the public tunnel.
       const activePkg = useSessionStore.getState().selectedPackage;
+      const usesBrowserPrinter = getPrintTarget() === 'browser';
+      let sessionSubmission: Promise<void> | null = null;
       if (!isOvertimePaymentLocked) {
-        void submitSilentPrintJob({
+        if (usesBrowserPrinter) {
+          // Payment/timer validation already ran above. Print the local 600-PPI sheet now;
+          // the server upload continues independently for the private digital gallery.
+          void printSessionSheet(activeSessionId, digitalPng, (partial) => {
+            if (useSessionStore.getState().sessionId !== activeSessionId) return;
+            useSessionStore.getState().setPrintJob(partial);
+          });
+        }
+
+        sessionSubmission = submitSilentPrintJob({
           sessionId: activeSessionId,
           sessionToken: useSessionStore.getState().sessionToken,
           paymentOrderId: activePkg?.orderId ?? null,
@@ -754,19 +766,18 @@ export const ReviewPage: React.FC = () => {
                 })
                 .catch((err) => console.warn('[gallery] Original photos not uploaded:', err));
             }
-            if (getPrintTarget() === 'browser') {
-              // Only after the server accepted the session, so unpaid sessions never print.
-              // Print the 600-PPI sheet: at 300 PPI faces in small slots lose their detail.
-              void printSessionSheet(activeSessionId, digitalPng, (partial) => {
-                if (useSessionStore.getState().sessionId !== activeSessionId) return;
-                useSessionStore.getState().setPrintJob(partial);
-              });
-              return;
+            if (!usesBrowserPrinter) {
+              useSessionStore.getState().setPrintJob(res.session.printJob);
             }
-            useSessionStore.getState().setPrintJob(res.session.printJob);
           })
           .catch((err) => {
             if (useSessionStore.getState().sessionId !== activeSessionId) return;
+            if (usesBrowserPrinter) {
+              // Do not replace the honest local Chrome print state with an unrelated
+              // gallery-upload failure after the paper has already been dispatched.
+              console.warn('[gallery] Session upload failed:', err);
+              return;
+            }
             const errMsg = translateCustomerError(
               err instanceof Error ? err.message : id.editor.printServiceUnavailable,
               'print',
@@ -780,14 +791,24 @@ export const ReviewPage: React.FC = () => {
           });
       }
 
-      // 4b) Start independent background HD MP4 Live Photo processing (cekreklabs-live-raw.mp4 + cekreklabs-live-framed.mp4; never delays printing!)
-      void startBackgroundLiveVideoJob({
-        sessionId: activeSessionId,
-        composeOptions: buildComposeOptions(),
-        livePhotos,
-        rawSessionRecording,
-        retakeLiveRecordings,
-      });
+      // 4b) Give the final gallery sheet priority over the much larger MP4 upload. The
+      // 30-second ceiling preserves Live Photo progress even on a stalled gallery request.
+      const startLiveVideo = () =>
+        startBackgroundLiveVideoJob({
+          sessionId: activeSessionId,
+          composeOptions: buildComposeOptions(),
+          livePhotos,
+          rawSessionRecording,
+          retakeLiveRecordings,
+        });
+      if (sessionSubmission) {
+        void Promise.race([
+          sessionSubmission,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 30_000)),
+        ]).then(() => startLiveVideo());
+      } else {
+        void startLiveVideo();
+      }
 
       // 5) Immediately navigate customer to /complete (Private QR Gallery & Print Status)
       navigate('/complete');
