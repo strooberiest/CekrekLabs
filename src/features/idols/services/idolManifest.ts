@@ -61,7 +61,7 @@ export function validateIdolManifest(raw: unknown): IdolManifest {
 
 export async function fetchIdolManifest(): Promise<IdolManifest> {
   try {
-    const res = await fetch('/idols/manifest.json', { cache: 'no-cache' });
+    const res = await fetch('/idols/manifest.json?v=packages-v2', { cache: 'no-cache' });
     if (!res.ok) {
       return { version: 1, generatedAt: '', groups: [] };
     }
