@@ -131,8 +131,10 @@ export const FrameCard: React.FC<FrameCardProps> = ({
         {/* Warm matte studio recess (no stark white box) preserving original frame artwork */}
         <div className="relative flex h-64 w-full items-center justify-center bg-[#EFE8D8] p-4 shadow-[inset_0_2px_6px_rgba(4,28,52,0.16)]">
           <img
-            src={frame.src}
+            src={frame.thumbnail ?? frame.src}
             alt={frame.name}
+            loading="lazy"
+            decoding="async"
             className="h-full w-auto object-contain drop-shadow-[0_8px_14px_rgba(4,28,52,0.24)] transition-transform duration-200 group-hover:scale-[1.03]"
           />
           <span className="absolute bottom-2.5 left-2.5 bg-[#17222C] px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#FFF9EB]">

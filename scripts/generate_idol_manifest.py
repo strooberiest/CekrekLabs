@@ -16,9 +16,17 @@ from validate_idols import MANIFEST_PATH
 
 def main() -> int:
     result = import_all_idols()
+    generated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if MANIFEST_PATH.exists():
+        try:
+            previous = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+            if previous.get("groups") == result["groups"] and previous.get("generatedAt"):
+                generated_at = str(previous["generatedAt"])
+        except Exception:
+            pass
     manifest = {
         "version": 1,
-        "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "generatedAt": generated_at,
         "groups": result["groups"],
     }
     MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)

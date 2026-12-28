@@ -60,13 +60,13 @@ def create_thumbnail(src_png: Path, thumb_base: Path) -> str:
             with Image.open(src_png) as img:
                 img.thumbnail((420, 420))
                 img.save(out_webp, format="WEBP", quality=86)
-            return f"/idols/thumbnails/{out_webp.name}"
+            return f"/idols/{out_webp.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
         except Exception:
             pass
 
     out_png = thumb_base.with_suffix(".png")
     shutil.copy2(src_png, out_png)
-    return f"/idols/thumbnails/{out_png.name}"
+    return f"/idols/{out_png.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
 
 
 def remove_background_to_png(src_file: Path, dest_png: Path) -> tuple[bool, str]:
@@ -175,11 +175,16 @@ def process_member_folder(
             first_valid_src = dest_file
 
         pose_label = pose_names_map.get(src_img.stem) or pose_names_map.get(pose_id) or f"Pose {idx}"
+        pose_thumbnail = create_thumbnail(
+            dest_file,
+            thumbs_dir / "poses" / f"{group_id}-{member_id}-{pose_id}",
+        )
         poses_out.append(
             {
                 "id": pose_id,
                 "name": pose_label,
                 "src": f"/idols/{group_id}/{member_id}/{pose_id}.png",
+                "thumbnail": pose_thumbnail,
                 "width": info["width"],
                 "height": info["height"],
                 "alphaBoundingBox": info["alphaBoundingBox"],

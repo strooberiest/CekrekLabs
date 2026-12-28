@@ -160,7 +160,9 @@ export function buildAdminFrameManifest(customFrames: SyncedCustomFrame[]): Fram
       subcategory: builtin?.subcategory,
       isFeatured: Boolean(cf.isFeatured),
       src: cf.publicUrl,
-      thumbnail: cf.publicUrl,
+      // Preserve bundled lightweight previews when Admin publishes the same
+      // built-in frame. Custom uploads safely fall back to their source.
+      thumbnail: builtin?.thumbnail ?? cf.publicUrl,
       width: w,
       height: h,
       slotCount: pixelSlots.length,

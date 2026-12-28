@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-17T22:46:53.928527+00:00",
+  "generatedAt": "2026-12-28T06:33:34.000888+00:00",
   "groups": [
     {
       "id": "aespa",
@@ -32,6 +32,7 @@
               "id": "pose-1",
               "name": "Pose 1",
               "src": "/idols/aespa/winter/pose-1.png",
+              "thumbnail": "/idols/thumbnails/poses/aespa-winter-pose-1.webp",
               "width": 391,
               "height": 524,
               "alphaBoundingBox": {
@@ -45,6 +46,7 @@
               "id": "pose-2",
               "name": "Pose 2",
               "src": "/idols/aespa/winter/pose-2.png",
+              "thumbnail": "/idols/thumbnails/poses/aespa-winter-pose-2.webp",
               "width": 417,
               "height": 665,
               "alphaBoundingBox": {
@@ -58,6 +60,7 @@
               "id": "pose-3",
               "name": "Pose 3",
               "src": "/idols/aespa/winter/pose-3.png",
+              "thumbnail": "/idols/thumbnails/poses/aespa-winter-pose-3.webp",
               "width": 658,
               "height": 707,
               "alphaBoundingBox": {
@@ -71,6 +74,7 @@
               "id": "pose-4",
               "name": "Pose 4",
               "src": "/idols/aespa/winter/pose-4.png",
+              "thumbnail": "/idols/thumbnails/poses/aespa-winter-pose-4.webp",
               "width": 311,
               "height": 407,
               "alphaBoundingBox": {
@@ -114,6 +118,7 @@
               "id": "1",
               "name": "Pose 1",
               "src": "/idols/kim-ji-won/kim-ji-won/1.png",
+              "thumbnail": "/idols/thumbnails/poses/kim-ji-won-kim-ji-won-1.webp",
               "width": 1080,
               "height": 1350,
               "alphaBoundingBox": {
@@ -127,6 +132,7 @@
               "id": "2",
               "name": "Pose 2",
               "src": "/idols/kim-ji-won/kim-ji-won/2.png",
+              "thumbnail": "/idols/thumbnails/poses/kim-ji-won-kim-ji-won-2.webp",
               "width": 1080,
               "height": 1350,
               "alphaBoundingBox": {
@@ -140,6 +146,7 @@
               "id": "3",
               "name": "Pose 3",
               "src": "/idols/kim-ji-won/kim-ji-won/3.png",
+              "thumbnail": "/idols/thumbnails/poses/kim-ji-won-kim-ji-won-3.webp",
               "width": 1080,
               "height": 1350,
               "alphaBoundingBox": {
@@ -153,6 +160,7 @@
               "id": "4",
               "name": "Pose 4",
               "src": "/idols/kim-ji-won/kim-ji-won/4.png",
+              "thumbnail": "/idols/thumbnails/poses/kim-ji-won-kim-ji-won-4.webp",
               "width": 1080,
               "height": 1350,
               "alphaBoundingBox": {

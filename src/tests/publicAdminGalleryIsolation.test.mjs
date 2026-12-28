@@ -420,6 +420,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
       'base64',
     );
     fs.writeFileSync(path.join(sessionDir, 'digital.png'), samplePng);
+    fs.writeFileSync(path.join(sessionDir, 'framed-preview.png'), samplePng);
 
     const record = {
       tokenHash,
@@ -458,6 +459,24 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(metaRes.json().ok).toBe(true);
     expect(metaRes.json().gallery.sessionId).toBe(sessionId);
     expect(metaRes.json().gallery.assets.length).toBe(1);
+    expect(metaRes.json().gallery.assets[0].thumbnailUrl).toBe(
+      `/api/gallery/${validToken}/preview/framed-photo`,
+    );
+
+    const previewRes = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${validToken}/preview/framed-photo`,
+    });
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers['content-type']).toBe('image/png');
+    expect(previewRes.headers['cache-control']).toContain('private');
+    expect(previewRes.buffer).toEqual(samplePng);
+
+    const invalidPreviewRes = await dispatchHttp(galleryServer, {
+      method: 'GET',
+      url: `/api/gallery/${crypto.randomBytes(32).toString('base64url')}/preview/framed-photo`,
+    });
+    expect(invalidPreviewRes.status).toBe(404);
 
     const fileRes = await dispatchHttp(galleryServer, {
       method: 'GET',

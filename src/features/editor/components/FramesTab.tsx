@@ -215,9 +215,10 @@ export const FramesTab: React.FC<FramesTabProps> = ({
             >
               <div className="relative flex h-36 w-full items-center justify-center bg-[#EFE8D8] p-2">
                 <img
-                  src={f.src}
+                  src={f.thumbnail ?? f.src}
                   alt={f.name}
                   loading="lazy"
+                  decoding="async"
                   className="h-full w-auto object-contain"
                   draggable={false}
                 />

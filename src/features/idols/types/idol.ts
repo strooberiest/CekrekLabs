@@ -11,6 +11,8 @@ export interface IdolPose {
   id: string;
   name: string;
   src: string;
+  /** Lightweight UI-only preview. HD compositor and print always use src. */
+  thumbnail?: string;
   width: number;
   height: number;
   alphaBoundingBox?: AlphaBoundingBox;

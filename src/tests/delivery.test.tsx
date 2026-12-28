@@ -268,6 +268,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
                 mimeType: 'image/png',
                 size: 12000,
                 url: `/api/gallery/${token}/file/framed-photo`,
+                thumbnailUrl: `/api/gallery/${token}/preview/framed-photo`,
                 downloadUrl: `/api/gallery/${token}/file/framed-photo?download=1`,
               },
               {
@@ -279,6 +280,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
                 mimeType: 'video/mp4',
                 size: 42000,
                 url: `/api/gallery/${token}/file/framed-live-photo`,
+                thumbnailUrl: null,
                 downloadUrl: `/api/gallery/${token}/file/framed-live-photo?download=1`,
               },
               {
@@ -290,6 +292,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
                 mimeType: 'image/gif',
                 size: 28000,
                 url: `/api/gallery/${token}/file/animated-gif`,
+                thumbnailUrl: null,
                 downloadUrl: `/api/gallery/${token}/file/animated-gif?download=1`,
               },
               {
@@ -301,6 +304,7 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
                 mimeType: 'image/jpeg',
                 size: 9000,
                 url: `/api/gallery/${token}/file/original-001`,
+                thumbnailUrl: `/api/gallery/${token}/preview/original-001`,
                 downloadUrl: `/api/gallery/${token}/file/original-001?download=1`,
               },
             ],
@@ -324,6 +328,20 @@ describe('SessionCompletePage ("FOTOMU SUDAH SIAP!"), Private QR Gallery & Captu
       `/api/gallery/${token}/download-all`,
     );
     expect(screen.getByTestId('gallery-counter')).toHaveTextContent('1/4');
+    expect(screen.getByTestId('gallery-main-image')).toHaveAttribute(
+      'src',
+      `/api/gallery/${token}/file/framed-photo`,
+    );
+    expect(screen.getByTestId('gallery-thumb-framed-photo').querySelector('img')).toHaveAttribute(
+      'src',
+      `/api/gallery/${token}/preview/framed-photo`,
+    );
+    expect(
+      document.querySelector(`img[src="/api/gallery/${token}/file/animated-gif"]`),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('gallery-thumb-animated-gif').querySelector('img'),
+    ).not.toBeInTheDocument();
 
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

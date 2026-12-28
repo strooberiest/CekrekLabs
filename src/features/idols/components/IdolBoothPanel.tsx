@@ -70,7 +70,6 @@ export const IdolBoothPanel: React.FC<IdolBoothPanelProps> = ({
   const slotOverlays = useIdolStore((s) => s.slotOverlays);
 
   const selectMemberAndInit = useIdolStore((s) => s.selectMemberAndInit);
-  const setSlotMember = useIdolStore((s) => s.setSlotMember);
   const clearIdol = useIdolStore((s) => s.clearIdol);
   const setPoseMode = useIdolStore((s) => s.setPoseMode);
   const setSlotPose = useIdolStore((s) => s.setSlotPose);
@@ -88,10 +87,6 @@ export const IdolBoothPanel: React.FC<IdolBoothPanelProps> = ({
 
   const activeOverlay: IdolSlotOverlay | null = slotOverlays[activeSlotIdx] ?? null;
 
-  const hasAnyConfiguredSlot = useMemo(
-    () => Object.values(slotOverlays).some((v) => v !== null && v !== undefined),
-    [slotOverlays],
-  );
 
   // Resolve member for THIS slot first, falling back to global selected member for restore actions
   const slotMember = useMemo(() => {
@@ -201,11 +196,7 @@ export const IdolBoothPanel: React.FC<IdolBoothPanelProps> = ({
     }
     const mem = membersForGroup.find((m) => m.id === memId);
     if (!mem) return;
-    if (!hasAnyConfiguredSlot) {
-      selectMemberAndInit(mem, slotCount);
-    } else {
-      setSlotMember(activeSlotIdx, mem);
-    }
+    selectMemberAndInit(mem, slotCount);
     onIdolActivated?.();
   };
 
@@ -277,11 +268,7 @@ export const IdolBoothPanel: React.FC<IdolBoothPanelProps> = ({
                   setGroupDropdownId(gid);
                   const grp = manifest.groups.find((g) => g.id === gid);
                   if (grp && grp.members.length === 1) {
-                    if (!hasAnyConfiguredSlot) {
-                      selectMemberAndInit(grp.members[0], slotCount);
-                    } else {
-                      setSlotMember(activeSlotIdx, grp.members[0]);
-                    }
+                    selectMemberAndInit(grp.members[0], slotCount);
                     onIdolActivated?.();
                   }
                 }}
@@ -347,8 +334,10 @@ export const IdolBoothPanel: React.FC<IdolBoothPanelProps> = ({
                         }`}
                       >
                         <img
-                          src={pose.src}
+                          src={pose.thumbnail ?? pose.src}
                           alt={pose.name}
+                          loading="lazy"
+                          decoding="async"
                           className="h-12 w-full object-contain"
                           draggable={false}
                         />

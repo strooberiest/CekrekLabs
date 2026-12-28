@@ -176,6 +176,38 @@ describe('Frame compatibility with optional idol overlay', () => {
 });
 
 describe('useIdolStore overlay actions', () => {
+  it('treats one member click as a sequential pose package for every frame slot', () => {
+    const jiwon: IdolMember = {
+      ...SAMPLE_MEMBER,
+      id: 'kim-ji-won',
+      name: 'Kim Ji Won',
+      groupId: 'kim-ji-won',
+      groupName: 'Kim Ji Won',
+      poses: [1, 2, 3, 4].map((number) => ({
+        id: String(number),
+        name: `Pose ${number}`,
+        src: `/idols/kim-ji-won/kim-ji-won/${number}.png`,
+        thumbnail: `/idols/thumbnails/poses/kim-ji-won-${number}.webp`,
+        width: 1080,
+        height: 1350,
+      })),
+    };
+    const store = useIdolStore.getState();
+    store.resetIdolSession();
+    store.setPoseMode('same', SAMPLE_MEMBER, 4);
+    store.selectMemberAndInit(jiwon, 4);
+
+    const state = useIdolStore.getState();
+    expect(state.poseMode).toBe('sequential');
+    expect([0, 1, 2, 3].map((slot) => state.slotOverlays[slot]?.poseId)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+    ]);
+    expect(state.slotOverlays[3]?.poseSrc).toBe('/idols/kim-ji-won/kim-ji-won/4.png');
+  });
+
   it('supports inline selection, updating, removing, restoring, clearing, and swapping slot overlays', () => {
     const store = useIdolStore.getState();
     store.resetIdolSession();

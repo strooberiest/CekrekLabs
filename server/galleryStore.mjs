@@ -271,28 +271,69 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload));
 }
 
+const PREVIEW_MIME_BY_EXT = new Map([
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
+]);
+
+/** Resolve an existing lightweight preview while keeping filesystem paths private. */
+function resolveAssetPreview(sessionDir, asset) {
+  const candidates = [];
+  if (asset?.kind === 'framed_photo') {
+    candidates.push('framed-preview.webp', 'framed-preview.jpg', 'framed-preview.jpeg', 'framed-preview.png');
+  } else if (asset?.kind === 'original_photo') {
+    const match = /^original-(\d+)$/.exec(String(asset.key || ''));
+    if (match) {
+      const number = String(Number(match[1])).padStart(2, '0');
+      for (const ext of ['webp', 'jpg', 'jpeg', 'png']) {
+        candidates.push(path.join('previews', `original-${number}-preview.${ext}`));
+      }
+    }
+  }
+
+  for (const relPath of candidates) {
+    const fullPath = path.resolve(sessionDir, relPath);
+    if (!fullPath.startsWith(sessionDir + path.sep) || !fs.existsSync(fullPath)) continue;
+    const mimeType = PREVIEW_MIME_BY_EXT.get(path.extname(fullPath).toLowerCase());
+    if (mimeType) return { fullPath, mimeType };
+  }
+  return null;
+}
+
 export function toPublicGalleryPayload(record, rawToken) {
   const now = Date.now();
   const remainingMs = Math.max(0, Number(record.expiresAt || 0) - now);
+  const { sessionsDir } = getGalleryPaths();
+  const safeSessionId = path.basename(String(record.sessionId || ''));
+  const sessionDir = path.resolve(sessionsDir, safeSessionId);
   return {
     sessionId: record.sessionId,
     frameName: record.frameName || 'CekrekLabs',
     createdAt: record.createdAt,
+    completedAt: record.completedAt || record.createdAt,
     expiresAt: record.expiresAt,
     remainingMs,
     expired: now >= Number(record.expiresAt || 0) || record.galleryStatus === 'expired',
     assetCount: Array.isArray(record.assets) ? record.assets.length : 0,
-    assets: (record.assets || []).map((a) => ({
-      key: a.key,
-      kind: a.kind,
-      badge: a.badge || null,
-      label: a.label,
-      filename: a.filename,
-      mimeType: a.mimeType,
-      size: a.size,
-      url: `/api/gallery/${encodeURIComponent(rawToken)}/file/${encodeURIComponent(a.key)}`,
-      downloadUrl: `/api/gallery/${encodeURIComponent(rawToken)}/file/${encodeURIComponent(a.key)}?download=1`,
-    })),
+    assets: (record.assets || []).map((a) => {
+      const hasPreview = Boolean(safeSessionId && resolveAssetPreview(sessionDir, a));
+      return {
+        key: a.key,
+        kind: a.kind,
+        badge: a.badge || null,
+        label: a.label,
+        filename: a.filename,
+        mimeType: a.mimeType,
+        size: a.size,
+        url: `/api/gallery/${encodeURIComponent(rawToken)}/file/${encodeURIComponent(a.key)}`,
+        thumbnailUrl: hasPreview
+          ? `/api/gallery/${encodeURIComponent(rawToken)}/preview/${encodeURIComponent(a.key)}`
+          : null,
+        downloadUrl: `/api/gallery/${encodeURIComponent(rawToken)}/file/${encodeURIComponent(a.key)}?download=1`,
+      };
+    }),
     downloadAllUrl: `/api/gallery/${encodeURIComponent(rawToken)}/download-all`,
   };
 }
@@ -366,7 +407,27 @@ export async function handlePublicGalleryApiRequest(req, res) {
     return true;
   }
 
-  // 2) GET /api/gallery/:token/file/:assetKey
+  // 2) GET /api/gallery/:token/preview/:assetKey
+  if (parts.length === 3 && parts[1] === 'preview') {
+    const assetKey = decodeURIComponent(parts[2]);
+    const asset = (record.assets || []).find((a) => a.key === assetKey);
+    const preview = asset ? resolveAssetPreview(sessionDir, asset) : null;
+    if (!preview) {
+      sendJson(res, 404, { error: 'Preview tidak ditemukan pada galeri ini.' });
+      return true;
+    }
+
+    const stat = fs.statSync(preview.fullPath);
+    res.statusCode = 200;
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Content-Type', preview.mimeType);
+    res.setHeader('Content-Length', String(stat.size));
+    fs.createReadStream(preview.fullPath).pipe(res);
+    return true;
+  }
+
+  // 3) GET /api/gallery/:token/file/:assetKey
   if (parts.length === 3 && parts[1] === 'file') {
     const assetKey = decodeURIComponent(parts[2]);
     const asset = (record.assets || []).find((a) => a.key === assetKey);

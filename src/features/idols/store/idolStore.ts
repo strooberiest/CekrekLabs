@@ -111,9 +111,11 @@ export const useIdolStore = create<IdolState>((set, get) => ({
     }),
 
   selectMemberAndInit: (member, slotCount, pose) => {
-    const state = get();
     const chosenPose = pose ?? member.poses[0];
-    const nextMode: IdolPoseMode = pose ? 'same' : state.poseMode;
+    // Selecting a member means selecting their pose package: distribute poses
+    // across every frame slot immediately. Per-slot controls remain available
+    // afterwards for optional manual adjustments.
+    const nextMode: IdolPoseMode = pose ? 'same' : 'sequential';
     const sameId = chosenPose?.id ?? undefined;
     const next = assignPosesForSlots(
       member,

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
@@ -26,6 +26,7 @@ interface GalleryAssetItem {
   mimeType: string;
   size: number;
   url: string;
+  thumbnailUrl: string | null;
   downloadUrl: string;
 }
 
@@ -90,6 +91,7 @@ export const GalleryPage: React.FC = () => {
   const [expired, setExpired] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [loadedHdKeys, setLoadedHdKeys] = useState<Set<string>>(() => new Set());
   const [sharing, setSharing] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const [accessQr, setAccessQr] = useState<string | null>(null);
@@ -158,8 +160,36 @@ export const GalleryPage: React.FC = () => {
     };
   }, [secureToken]);
 
-  const assets = gallery?.assets ?? [];
+  const assets = useMemo(() => gallery?.assets ?? [], [gallery?.assets]);
   const currentAsset = assets[activeIndex] ?? null;
+
+  // Keep the main viewer HD. Once the active HD image has decoded, warm only
+  // its immediate neighbours so swiping stays fast without downloading the
+  // whole private gallery (especially GIF/MP4) up front.
+  useEffect(() => {
+    if (
+      !currentAsset ||
+      currentAsset.kind === 'live_photo' ||
+      currentAsset.kind === 'gif' ||
+      !loadedHdKeys.has(currentAsset.key)
+    ) {
+      return;
+    }
+    const neighbours = [assets[activeIndex - 1], assets[activeIndex + 1]];
+    neighbours.forEach((asset) => {
+      if (
+        !asset ||
+        asset.kind === 'live_photo' ||
+        asset.kind === 'gif' ||
+        loadedHdKeys.has(asset.key)
+      ) {
+        return;
+      }
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = asset.url;
+    });
+  }, [activeIndex, assets, currentAsset, loadedHdKeys]);
 
   const goPrev = useCallback(() => {
     if (assets.length <= 1) return;
@@ -372,17 +402,41 @@ export const GalleryPage: React.FC = () => {
                   autoPlay
                   loop
                   muted
+                  preload="metadata"
                   playsInline
                   className="max-h-full max-w-full object-contain"
                 />
               ) : (
-                <img
-                  key={currentAsset.key}
-                  data-testid="gallery-main-image"
-                  src={currentAsset.url}
-                  alt={currentAsset.label}
-                  className="max-h-full max-w-full object-contain"
-                />
+                <div className="relative flex h-full w-full items-center justify-center">
+                  {currentAsset.thumbnailUrl && !loadedHdKeys.has(currentAsset.key) && (
+                    <img
+                      src={currentAsset.thumbnailUrl}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute max-h-full max-w-full object-contain"
+                    />
+                  )}
+                  <img
+                    key={currentAsset.key}
+                    data-testid="gallery-main-image"
+                    src={currentAsset.url}
+                    alt={currentAsset.label}
+                    decoding="async"
+                    onLoad={() =>
+                      setLoadedHdKeys((current) => {
+                        if (current.has(currentAsset.key)) return current;
+                        const next = new Set(current);
+                        next.add(currentAsset.key);
+                        return next;
+                      })
+                    }
+                    className={`max-h-full max-w-full object-contain transition-opacity duration-200 ${
+                      currentAsset.thumbnailUrl && !loadedHdKeys.has(currentAsset.key)
+                        ? 'opacity-0'
+                        : 'opacity-100'
+                    }`}
+                  />
+                </div>
               )}
 
               {assets.length > 1 && (
@@ -482,12 +536,13 @@ export const GalleryPage: React.FC = () => {
                         LIVE
                       </span>
                     </div>
-                  ) : (
+                  ) : item.thumbnailUrl ? (
                     <>
                       <img
-                        src={item.url}
+                        src={item.thumbnailUrl}
                         alt={item.label}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
                       {item.badge && (
@@ -511,6 +566,14 @@ export const GalleryPage: React.FC = () => {
                         </span>
                       )}
                     </>
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-[#17222C] text-[#FFF9EB]">
+                      {item.kind === 'gif' ? (
+                        <Film className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                      )}
+                    </div>
                   )}
                 </button>
               );

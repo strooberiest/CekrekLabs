@@ -415,6 +415,24 @@ export function buildLosslessZipBuffer(entries) {
 // GALLERY ISSUANCE, REFRESH & 7-DAY PHYSICAL CLEANUP
 // ============================================================================
 
+function findAssetPreviewPath(sessionDir, asset) {
+  const candidates = [];
+  if (asset?.kind === 'framed_photo') {
+    candidates.push('framed-preview.webp', 'framed-preview.jpg', 'framed-preview.jpeg', 'framed-preview.png');
+  } else if (asset?.kind === 'original_photo') {
+    const match = /^original-(\d+)$/.exec(String(asset.key || ''));
+    if (match) {
+      const number = String(Number(match[1])).padStart(2, '0');
+      for (const ext of ['webp', 'jpg', 'jpeg', 'png']) {
+        candidates.push(path.join('previews', `original-${number}-preview.${ext}`));
+      }
+    }
+  }
+  return candidates
+    .map((candidate) => path.resolve(sessionDir, candidate))
+    .find((candidate) => candidate.startsWith(sessionDir + path.sep) && fs.existsSync(candidate)) || null;
+}
+
 function buildGalleryAssetsForSession(sessionId) {
   const sessionDir = path.join(SESSIONS_DIR, sessionId);
   const assets = [];
@@ -593,17 +611,24 @@ function toPublicGalleryInfo(record, includeToken = false) {
     publicUrl,
     localPath: `/gallery/${record.galleryToken}`,
     assetCount: record.assets?.length ?? 0,
-    assets: (record.assets || []).map((a) => ({
-      key: a.key,
-      kind: a.kind,
-      badge: a.badge || null,
-      label: a.label,
-      filename: a.filename,
-      mimeType: a.mimeType,
-      size: a.size,
-      url: `/api/gallery/${encodeURIComponent(record.galleryToken)}/file/${encodeURIComponent(a.key)}`,
-      downloadUrl: `/api/gallery/${encodeURIComponent(record.galleryToken)}/file/${encodeURIComponent(a.key)}?download=1`,
-    })),
+    assets: (record.assets || []).map((a) => {
+      const sessionDir = path.resolve(SESSIONS_DIR, record.sessionId);
+      const hasPreview = Boolean(findAssetPreviewPath(sessionDir, a));
+      return {
+        key: a.key,
+        kind: a.kind,
+        badge: a.badge || null,
+        label: a.label,
+        filename: a.filename,
+        mimeType: a.mimeType,
+        size: a.size,
+        url: `/api/gallery/${encodeURIComponent(record.galleryToken)}/file/${encodeURIComponent(a.key)}`,
+        thumbnailUrl: hasPreview
+          ? `/api/gallery/${encodeURIComponent(record.galleryToken)}/preview/${encodeURIComponent(a.key)}`
+          : null,
+        downloadUrl: `/api/gallery/${encodeURIComponent(record.galleryToken)}/file/${encodeURIComponent(a.key)}?download=1`,
+      };
+    }),
     downloadAllUrl: `/api/gallery/${encodeURIComponent(record.galleryToken)}/download-all`,
   };
 }
@@ -734,7 +759,33 @@ export async function handleGalleryApiRequest(req, res) {
     return true;
   }
 
-  // 2) GET /api/gallery/:token/file/:assetKey — Stream individual validated asset (with Range support for iOS/Android MP4!)
+  // 2) GET /api/gallery/:token/preview/:assetKey — Stream an existing lightweight preview.
+  if (req.method === 'GET' && parts.length === 3 && parts[1] === 'preview') {
+    const assetKey = decodeURIComponent(parts[2]);
+    const asset = (record.assets || []).find((a) => a.key === assetKey);
+    const sessionDir = path.resolve(SESSIONS_DIR, record.sessionId);
+    const previewPath = asset ? findAssetPreviewPath(sessionDir, asset) : null;
+    if (!previewPath) {
+      sendJson(res, 404, { error: 'Preview tidak ditemukan pada galeri ini.' });
+      return true;
+    }
+    const mimeByExt = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+    };
+    const stat = fs.statSync(previewPath);
+    res.statusCode = 200;
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Content-Type', mimeByExt[path.extname(previewPath).toLowerCase()] || 'application/octet-stream');
+    res.setHeader('Content-Length', String(stat.size));
+    fs.createReadStream(previewPath).pipe(res);
+    return true;
+  }
+
+  // 3) GET /api/gallery/:token/file/:assetKey — Stream individual validated asset (with Range support for iOS/Android MP4!)
   if (req.method === 'GET' && parts.length === 3 && parts[1] === 'file') {
     const assetKey = decodeURIComponent(parts[2]);
     const asset = (record.assets || []).find((a) => a.key === assetKey);
