@@ -12,7 +12,10 @@ import {
   resetAdminDbCacheForTesting,
 } from '../../server/adminDb.mjs';
 import { handleAdminApiRequest } from '../../server/adminApi.mjs';
-import { handlePaymentApiRequest } from '../../server/paymentService.mjs';
+import {
+  getAllPaymentOrdersSnapshot,
+  handlePaymentApiRequest,
+} from '../../server/paymentService.mjs';
 import { resetCashRedeemRateLimitForTesting } from '../../server/cashCodeService.mjs';
 
 function makeMockReq(method, url, body = null, cookie = '', ip = '127.0.0.1') {
@@ -330,6 +333,12 @@ describe('CekrekLabs Admin Dashboard, RBAC, 6-Digit CASH Codes & Asset Managemen
     );
     expect(otRedeemRes.statusCode).toBe(200);
     expect(otRedeemRes.json.overtimeFeeStatus).toBe('PAID');
+    expect(otRedeemRes.json.overtimePaymentStatus).toBe('paid');
+    const cashOvertimeParent = getAllPaymentOrdersSnapshot().find(
+      (order) => order.paidSessionId === winner.unlockedSession.sessionId,
+    );
+    expect(cashOvertimeParent?.overtimePaymentStatus).toBe('paid');
+    expect(cashOvertimeParent?.overtimePaymentMethod).toBe('CASH');
 
     // 9b. FILTER_UPGRADE CASH 6-digit code (Rp5.000) — isolated from initial package & overtime!
     const fltCodeRes = makeMockRes();

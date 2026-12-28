@@ -1395,8 +1395,11 @@ export async function handlePaymentApiRequest(req, res) {
         external_id: externalId,
         expires_in_minutes: cfg.paymentExpiryMinutes,
         customer: {
-          name: parent.customer?.name || 'Pelanggan CekrekLabs',
-          ...(parent.customer?.email ? { email: parent.customer.email } : {}),
+          name: parent.customer?.name || cfg.kioskCustomerName || 'Pelanggan CekrekLabs',
+          // Manual/complimentary sessions do not collect customer contact details,
+          // while Fintar still requires a contact when creating the overtime QRIS.
+          // Use the configured merchant kiosk email just like initial kiosk checkout.
+          email: parent.customer?.email || cfg.kioskCustomerEmail || 'cekreklabs@gmail.com',
           ...(parent.customer?.phone ? { phone: parent.customer.phone } : {}),
         },
       };
@@ -2644,10 +2647,18 @@ export function unlockOvertimeViaCashCode({
     });
   }
   const now = Date.now();
+  const paidAt = new Date(now).toISOString();
+  // Keep the legacy fields for old admin reports, but write the canonical
+  // overtime state consumed by session verification, print/gallery locks, and
+  // the customer UI. Without this, a valid code was marked USED while the
+  // original session remained locked as unpaid.
   target.overtimeFeeStatus = 'PAID';
   target.overtimeFeeAmount = Math.max(0, Number(amount) || 5000);
+  target.overtimeFee = target.overtimeFeeAmount;
+  target.overtimePaymentStatus = 'paid';
   target.overtimePaymentMethod = 'CASH';
-  target.overtimePaidAt = now;
+  target.overtimePaidAmount = target.overtimeFeeAmount;
+  target.overtimePaidAt = paidAt;
   target.overtimeCashCodeId = cashCodeId;
   target.overtimeCashTransactionId = cashTransactionId;
   target.overtimePaidBy = operatorLabel;

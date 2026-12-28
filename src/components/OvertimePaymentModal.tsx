@@ -265,11 +265,14 @@ export const OvertimePaymentModal: React.FC<OvertimePaymentModalProps> = ({
     setCashBusy(true);
     setError(null);
     try {
-      await redeemCashPaymentCode({
+      const result = await redeemCashPaymentCode({
         code: cashCode,
         packageId: 'OVERTIME',
         sessionId: effectiveSessionId,
       });
+      if (result.type !== 'OVERTIME' || result.overtimePaymentStatus !== 'paid') {
+        throw new Error('Kode belum berhasil melunasi overtime untuk sesi ini.');
+      }
       handleSettled('paid', otOrder?.orderId ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kode overtime tidak valid.');

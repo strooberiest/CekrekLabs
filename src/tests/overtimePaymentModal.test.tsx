@@ -135,7 +135,11 @@ describe('OvertimePaymentModal QR terminal states', () => {
       order: makeOvertimeOrder('000201010212TESTQRIS6304ABCD'),
     });
     toDataURL.mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
-    redeemCashPaymentCode.mockResolvedValue({ ok: true });
+    redeemCashPaymentCode.mockResolvedValue({
+      ok: true,
+      type: 'OVERTIME',
+      overtimePaymentStatus: 'paid',
+    });
 
     render(
       <OvertimePaymentModal

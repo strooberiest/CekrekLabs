@@ -790,6 +790,34 @@ describe('Fintar.id Direct API Dynamic QRIS, Signed Webhook Verification & Singl
     delete process.env.FINTAR_LIVE_WEBHOOK_SECRET;
   });
 
+  it('uses the configured kiosk contact when a contactless complimentary session creates overtime QRIS', async () => {
+    const freeRes = await invokeApi('POST', '/api/payments/operator/recover', {
+      operatorPin: '1508',
+      action: 'manual_activate',
+      packageId: 'PREMIUM',
+      paymentMethod: 'COMPLIMENTARY',
+      operatorLabel: 'Admin Test',
+    });
+    expect(freeRes.statusCode).toBe(201);
+    createdOrderIds.push(freeRes.json.unlockedSession.orderId);
+
+    const overtimeRes = await invokeApi('POST', '/api/payments/overtime/orders', {
+      orderId: freeRes.json.unlockedSession.orderId,
+      paidSessionToken: freeRes.json.unlockedSession.paidSessionToken,
+    });
+    expect(overtimeRes.statusCode).toBe(201);
+    createdOrderIds.push(overtimeRes.json.order.orderId);
+
+    const overtimeCall = fintarCalls
+      .filter((call) => call.method === 'POST' && call.url.endsWith('/transactions'))
+      .at(-1);
+    const payload = JSON.parse(String(overtimeCall?.body || '{}'));
+    expect(payload.customer).toMatchObject({
+      name: 'Sesi Gratis / Testing',
+      email: 'cekreklabs@gmail.com',
+    });
+  });
+
   it('supports 100% offline manual CASH (Rp27k) & COMPLIMENTARY (Rp0) sessions, PIN rate limiting (429), offline CASH overtime unlock, persistence across refresh, and 6-way revenue reporting', async () => {
     // Simulate complete internet / Fintar outage!
     setFintarFetchForTesting(async () => {

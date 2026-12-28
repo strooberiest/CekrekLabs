@@ -658,6 +658,7 @@ export interface RedeemCashCodeResponse {
   unlockedSession?: ActivatePaidSessionPayload;
   sessionId?: string;
   overtimeFeeStatus?: string;
+  overtimePaymentStatus?: OvertimePaymentStatus | string;
   transactionId?: string;
   error?: string;
 }

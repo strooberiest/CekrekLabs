@@ -722,6 +722,7 @@ export async function redeemCashCode({
       type: 'OVERTIME',
       sessionId: resolvedSessionId,
       overtimeFeeStatus: 'PAID',
+      overtimePaymentStatus: 'paid',
       transactionId: claimedCode.transaction_id,
     };
   }
