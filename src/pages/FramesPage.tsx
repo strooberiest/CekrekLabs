@@ -47,15 +47,24 @@ export const FramesPage: React.FC = () => {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [search, setSearch] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [catalogFrames, setCatalogFrames] = useState(() => [...FRAME_MANIFEST]);
+  // Do not paint the bundled startup catalog while the authoritative Admin
+  // catalog is still in flight. Showing it briefly makes removed/changed
+  // frames look like they came back from cache after payment.
+  const [catalogFrames, setCatalogFrames] = useState(() => [] as typeof FRAME_MANIFEST);
+  const [catalogReady, setCatalogReady] = useState(false);
 
   // Sync admin-published custom frames from `/api/catalog/sync`
   useEffect(() => {
     let active = true;
     void fetchCatalogSync().then((synced) => {
-      if (!active || !synced?.customFrames) return;
-      registerSyncedCustomFrames(synced.customFrames);
+      if (!active) return;
+      if (synced && Array.isArray(synced.customFrames)) {
+        registerSyncedCustomFrames(synced.customFrames);
+      }
+      // A network failure may deliberately fall back to the last in-memory
+      // catalog, but only after the live request has settled—never during it.
       setCatalogFrames([...FRAME_MANIFEST]);
+      setCatalogReady(true);
     });
     return () => {
       active = false;
@@ -150,6 +159,31 @@ export const FramesPage: React.FC = () => {
     navigate('/booth');
   };
 
+  if (!catalogReady) {
+    return (
+      <BaseplateBoard className="gap-5 lg:gap-6">
+        <div className="flex items-center gap-6">
+          <BrickButton
+            label={id.common.backUpper}
+            color="red"
+            studCount={2}
+            studRows={2}
+            size="sm"
+            icon={<ArrowLeft className="h-4 w-4" />}
+            onClick={() => navigate('/')}
+          />
+          <div
+            data-testid="frame-catalog-loading"
+            role="status"
+            className="bg-[#055B8C] px-6 py-5 text-base font-extrabold text-[#FFF9EB] shadow-[0_12px_24px_rgba(4,28,52,0.32)]"
+          >
+            Memuat bingkai terbaru dari panel admin…
+          </div>
+        </div>
+      </BaseplateBoard>
+    );
+  }
+
   return (
     <BaseplateBoard className="gap-5 lg:gap-6">
       {/* COMPACT HEADER BAR: Back + Dynamic Breadcrumb + Dynamic Title & Count */}
@@ -201,7 +235,7 @@ export const FramesPage: React.FC = () => {
               {pageTitle}
             </h1>
             <span className="text-xs font-bold text-[#CBE6FA]">
-              {id.frames.countSummary(filteredFrames.length, FRAME_MANIFEST.length)}
+              {id.frames.countSummary(filteredFrames.length, catalogFrames.length)}
             </span>
           </div>
         </div>

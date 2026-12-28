@@ -105,7 +105,7 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
     );
   });
 
-  it('routes FramesPage GUNAKAN BINGKAI INI directly to fullscreen /booth', () => {
+  it('routes FramesPage GUNAKAN BINGKAI INI directly to fullscreen /booth', async () => {
     render(
       <MemoryRouter initialEntries={['/frames?highlight=blue-basic']}>
         <LocationEcho />
@@ -116,7 +116,7 @@ describe('Unified User Flow, Fullscreen Camera Booth & 4-Tab Photo Editor', () =
       </MemoryRouter>,
     );
 
-    const useFrameBtn = screen.getByRole('button', { name: /gunakan bingkai ini/i });
+    const useFrameBtn = await screen.findByRole('button', { name: /gunakan bingkai ini/i });
     fireEvent.click(useFrameBtn);
     expect(screen.getByTestId('location-path').textContent).toBe('/booth');
     expect(screen.getByRole('button', { name: /mulai sesi foto otomatis/i })).toBeInTheDocument();
