@@ -7,7 +7,7 @@ const root = process.cwd();
 const publicDir = path.join(root, 'public');
 
 function publicFile(url) {
-  return path.join(publicDir, String(url).replace(/^\//, ''));
+  return path.join(publicDir, String(url).split('?')[0].replace(/^\//, ''));
 }
 
 describe('UI media previews keep HD masters separate', () => {
@@ -35,8 +35,10 @@ describe('UI media previews keep HD masters separate', () => {
     );
     expect(poses.length).toBeGreaterThan(0);
     for (const pose of poses) {
-      expect(pose.src).toMatch(/^\/idols\/.*\.png$/);
-      expect(pose.thumbnail).toMatch(/^\/idols\/thumbnails\/poses\/.*\.webp$/);
+      expect(pose.src).toMatch(/^\/idols\/.*\.png\?v=[a-f0-9]{12}$/);
+      expect(pose.thumbnail).toMatch(
+        /^\/idols\/thumbnails\/poses\/.*\.webp\?v=[a-f0-9]{12}$/,
+      );
       expect(pose.thumbnail).not.toBe(pose.src);
       expect(fs.existsSync(publicFile(pose.src))).toBe(true);
       expect(fs.existsSync(publicFile(pose.thumbnail))).toBe(true);

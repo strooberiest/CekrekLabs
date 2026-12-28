@@ -14,6 +14,7 @@ Original files in assets/raw-idols/ are NEVER modified or deleted.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -51,6 +52,12 @@ def load_optional_meta(folder: Path) -> dict[str, Any]:
         return {}
 
 
+def versioned_asset_url(public_url: str, file_path: Path) -> str:
+    """Content hashes bypass stale CDN/browser entries without touching HD pixels."""
+    digest = hashlib.sha256(file_path.read_bytes()).hexdigest()[:12]
+    return f"{public_url}?v={digest}"
+
+
 def create_thumbnail(src_png: Path, thumb_base: Path) -> str:
     """Creates a lightweight WebP thumbnail via Pillow if available, else copies PNG."""
     thumb_base.parent.mkdir(parents=True, exist_ok=True)
@@ -60,13 +67,15 @@ def create_thumbnail(src_png: Path, thumb_base: Path) -> str:
             with Image.open(src_png) as img:
                 img.thumbnail((420, 420))
                 img.save(out_webp, format="WEBP", quality=86)
-            return f"/idols/{out_webp.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
+            public_url = f"/idols/{out_webp.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
+            return versioned_asset_url(public_url, out_webp)
         except Exception:
             pass
 
     out_png = thumb_base.with_suffix(".png")
     shutil.copy2(src_png, out_png)
-    return f"/idols/{out_png.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
+    public_url = f"/idols/{out_png.relative_to(PUBLIC_IDOLS_DIR).as_posix()}"
+    return versioned_asset_url(public_url, out_png)
 
 
 def remove_background_to_png(src_file: Path, dest_png: Path) -> tuple[bool, str]:
@@ -183,7 +192,10 @@ def process_member_folder(
             {
                 "id": pose_id,
                 "name": pose_label,
-                "src": f"/idols/{group_id}/{member_id}/{pose_id}.png",
+                "src": versioned_asset_url(
+                    f"/idols/{group_id}/{member_id}/{pose_id}.png",
+                    dest_file,
+                ),
                 "thumbnail": pose_thumbnail,
                 "width": info["width"],
                 "height": info["height"],
