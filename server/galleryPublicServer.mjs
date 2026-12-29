@@ -48,7 +48,10 @@ const ALLOWED_ROOT_STATIC_FILES = new Set([
   '/favicon.svg',
 ]);
 
-export function createPublicGalleryServer() {
+export function createPublicGalleryServer({ distDir = DIST_DIR } = {}) {
+  // Each gallery image owns its HTML and hashed chunks. Never depend on the
+  // independently deployed main web image for this shell's JavaScript.
+  const galleryDistDir = path.resolve(distDir);
   return http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://localhost');
     const pathname = urlObj.pathname;
@@ -67,6 +70,26 @@ export function createPublicGalleryServer() {
       return;
     }
 
+    // Existing explicit gallery proxy allowlist already routes this namespace
+    // here. Restrict it to built assets; never map arbitrary runtime files.
+    if (pathname.startsWith('/api/gallery/_ui/')) {
+      const relative = pathname.slice('/api/gallery/_ui/'.length);
+      const assetPath = path.resolve(galleryDistDir, relative);
+      const assetsRoot = path.join(galleryDistDir, 'assets') + path.sep;
+      if (method === 'GET' && assetPath.startsWith(assetsRoot) &&
+          fs.existsSync(assetPath) && fs.statSync(assetPath).isFile()) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', STATIC_MIME[path.extname(assetPath).toLowerCase()] || 'application/octet-stream');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        fs.createReadStream(assetPath).pipe(res);
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader('Cache-Control', 'no-store');
+      res.end('Not found.');
+      return;
+    }
+
     if (pathname.startsWith('/api/gallery/')) {
       const handled = await handlePublicGalleryApiRequest(req, res);
       if (handled) return;
@@ -74,8 +97,8 @@ export function createPublicGalleryServer() {
 
     // Serve built static assets needed to render `/gallery/:secureToken` SPA
     if (method === 'GET' && pathname.startsWith('/assets/')) {
-      const safePath = path.resolve(DIST_DIR, pathname.replace(/^\/+/, ''));
-      const assetsDir = path.join(DIST_DIR, 'assets') + path.sep;
+      const safePath = path.resolve(galleryDistDir, pathname.replace(/^\/+/, ''));
+      const assetsDir = path.join(galleryDistDir, 'assets') + path.sep;
       if (safePath.startsWith(assetsDir) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
         const ext = path.extname(safePath).toLowerCase();
         res.statusCode = 200;
@@ -87,8 +110,8 @@ export function createPublicGalleryServer() {
     }
 
     if (method === 'GET' && ALLOWED_ROOT_STATIC_FILES.has(pathname)) {
-      const safePath = path.resolve(DIST_DIR, pathname.replace(/^\/+/, ''));
-      if (safePath.startsWith(DIST_DIR + path.sep) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
+      const safePath = path.resolve(galleryDistDir, pathname.replace(/^\/+/, ''));
+      if (safePath.startsWith(galleryDistDir + path.sep) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
         const ext = path.extname(safePath).toLowerCase();
         res.statusCode = 200;
         res.setHeader('Content-Type', STATIC_MIME[ext] || 'application/octet-stream');
@@ -101,7 +124,7 @@ export function createPublicGalleryServer() {
     // Serve SPA shell ONLY for `/gallery/:secureToken` with valid token syntax
     const galleryMatch = pathname.match(/^\/gallery\/([^/]+)$/);
     if (method === 'GET' && galleryMatch && isValidTokenSyntax(galleryMatch[1])) {
-      const indexPath = path.join(DIST_DIR, 'index.html');
+      const indexPath = path.join(galleryDistDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
