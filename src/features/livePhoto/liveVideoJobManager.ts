@@ -10,6 +10,7 @@ import {
   type SlotVideoWindowPayload,
 } from '../delivery/boothApi';
 import { useSessionStore } from '../../state/session';
+import { requiredPhotoMirror } from '../camera/photoOrientation';
 import { computeFramedVideoDimensions, sampleSlotFrameIndex } from './videoMath';
 import { computeSlotSegmentWindowMs } from './useLivePhotoRecorder';
 import {
@@ -423,7 +424,7 @@ export function startBackgroundLiveVideoJob(params: StartLiveVideoJobParams): Pr
               source: img,
               width: img.naturalWidth,
               height: img.naturalHeight,
-              mirrored: desiredMirrored !== alreadyMirrored,
+              mirrored: requiredPhotoMirror(desiredMirrored, alreadyMirrored),
             };
           }
         }

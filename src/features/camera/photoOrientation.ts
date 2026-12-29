@@ -6,11 +6,17 @@ export interface PreviewSourceRect {
 }
 
 /**
- * Customer files follow the untouched camera/original orientation. The live and
- * confirmation previews may stay mirror-like for posing, but final frame,
- * print, gallery originals, and Live Photo must agree with the original file.
+ * The accepted confirmation is the customer-facing left/right contract.
+ * Both USB still and video capture bake one mirror into that preview. Apply
+ * the same mirror to untouched sources for frame/print/gallery and Live Photo;
+ * never rewrite original bytes or mirror frame artwork, stickers, or idols.
  */
-export const CUSTOMER_OUTPUT_MIRRORED = false;
+export const CUSTOMER_OUTPUT_MIRRORED = true;
+
+/** A source may already carry the desired mirror (preview or transcoded clip). */
+export function requiredPhotoMirror(desiredMirrored: boolean, alreadyMirrored = false): boolean {
+  return desiredMirrored !== alreadyMirrored;
+}
 
 /** Draws the customer-facing camera preview in a fixed mirror orientation. */
 export function drawMirroredCameraPreview(

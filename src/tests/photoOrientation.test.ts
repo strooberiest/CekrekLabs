@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CUSTOMER_OUTPUT_MIRRORED,
   drawMirroredCameraPreview,
+  requiredPhotoMirror,
 } from '../features/camera/photoOrientation';
 
 function makeContext() {
@@ -19,6 +20,12 @@ function makeContext() {
 }
 
 describe('fixed mirrored camera preview orientation', () => {
+  it.each([
+    [true, false, true], [true, true, false],
+    [false, false, false], [false, true, true],
+  ])('Live Photo / retake: desired=%s already=%s requires mirror=%s', (desired, already, expected) => {
+    expect(requiredPhotoMirror(desired, already)).toBe(expected);
+  });
   const sourceRect = { sx: 10, sy: 20, sw: 640, sh: 480 };
   const source = {} as CanvasImageSource;
 
@@ -43,7 +50,7 @@ describe('fixed mirrored camera preview orientation', () => {
     ]);
   });
 
-  it('keeps saved originals, framed exports, print, and Live Photo in the original orientation', () => {
-    expect(CUSTOMER_OUTPUT_MIRRORED).toBe(false);
+  it('matches framed exports, print, and Live Photo to accepted mirrored confirmation without changing originals', () => {
+    expect(CUSTOMER_OUTPUT_MIRRORED).toBe(true);
   });
 });

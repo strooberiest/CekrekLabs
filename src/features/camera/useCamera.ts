@@ -427,6 +427,7 @@ export function useCamera(): UseCameraResult {
       return {
         id: `cam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         dataUrl: viewportDataUrl,
+        dataUrlMirrored: true,
         originalDataUrl,
         originalMimeType: 'image/png',
         originalWidth: vw,

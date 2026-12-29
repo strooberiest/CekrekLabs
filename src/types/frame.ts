@@ -63,6 +63,9 @@ export interface PhotoAdjustments {
 export interface CapturedPhoto {
   id: string;
   dataUrl: string;
+  /** Horizontal mirror already baked into dataUrl pixels relative to the original.
+   * Absent on legacy/imported captures; do not infer or rewrite old sessions. */
+  dataUrlMirrored?: boolean;
   /**
    * Untouched original capture preserved BEFORE any editor crop, filter,
    * adjustment, frame compositing, idol overlay, or sticker.
@@ -74,6 +77,7 @@ export interface CapturedPhoto {
   originalHeight?: number;
   width: number;
   height: number;
+  /** Desired output mirror relative to the untouched original/decoded video. */
   mirrored: boolean;
   source: 'camera' | 'upload';
   capturedAt: number;

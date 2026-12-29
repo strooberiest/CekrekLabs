@@ -16,6 +16,7 @@ import { IDOL_BASE_HEIGHT_RATIO, isIdolOverlayActive } from '../idols/utils/pose
 import { computeStickerBox } from '../stickers/stickerGeometry';
 import { DEFAULT_CROP } from '../../state/session';
 import { sharpenCanvas } from './sharpen';
+import { requiredPhotoMirror } from '../camera/photoOrientation';
 
 export interface FilterDefinition {
   id: PhotoFilterId;
@@ -36,6 +37,14 @@ export function getFilterCss(filterId: PhotoFilterId): string {
 /** Final exports must decode the untouched upload/camera capture, never the lightweight editor preview. */
 export function getCompositingPhotoSource(photo: CapturedPhoto): string {
   return photo.originalDataUrl || photo.dataUrl;
+}
+
+/** Only compensate for transforms baked into the selected pixel source.
+ * New previews are already mirrored; untouched HD sources are not. Legacy
+ * captures without explicit pixel metadata retain their existing behavior. */
+export function getCompositingPhotoMirror(photo: CapturedPhoto): boolean {
+  const alreadyMirrored = !photo.originalDataUrl && (photo.dataUrlMirrored ?? false);
+  return requiredPhotoMirror(photo.mirrored, Boolean(alreadyMirrored));
 }
 
 export interface DrawRect {
@@ -500,7 +509,7 @@ export async function prepareFrameComposer(
             img.naturalHeight || photo.height,
             crop,
           );
-          drawCameraPhoto(slotCtx, img, rect, photo.mirrored, sw);
+          drawCameraPhoto(slotCtx, img, rect, getCompositingPhotoMirror(photo), sw);
           // Before the idol and filters, so neither they nor the frame artwork are altered.
           if (sharpenPhotos && rect.dw < (img.naturalWidth || photo.width)) {
             sharpenCanvas(slotCtx, sw, sh);
