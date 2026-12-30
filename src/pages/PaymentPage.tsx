@@ -22,6 +22,7 @@ import {
   PHOTO_PACKAGES,
 } from '../features/packages/packages';
 import {
+  activateQrisSessionOnBackend,
   abandonPaymentOrder,
   clearPendingPaymentOrderStorage,
   createOrResumePaymentOrder,
@@ -86,6 +87,7 @@ export const PaymentPage: React.FC = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [unlocked, setUnlocked] = useState(false);
   const [networkNotice, setNetworkNotice] = useState<string | null>(null);
+  const [activationError, setActivationError] = useState<string | null>(null);
 
   // Payment method selection: QRIS (Fintar) vs CASH (6-digit operator code, offline-capable)
   const [paymentTab, setPaymentTab] = useState<'QRIS' | 'CASH'>('QRIS');
@@ -108,6 +110,9 @@ export const PaymentPage: React.FC = () => {
   const [operatorError, setOperatorError] = useState<string | null>(null);
 
   const unlockTriggeredRef = useRef(false);
+  const activationFailedRef = useRef(false);
+  const activationGenerationRef = useRef(0);
+  const paymentMountedRef = useRef(true);
   const resumeAttemptedRef = useRef(false);
   const unlockTimerRef = useRef<number | null>(null);
   const cashInputRef = useRef<HTMLInputElement | null>(null);
@@ -126,7 +131,11 @@ export const PaymentPage: React.FC = () => {
 
   // Clean up any pending unlock redirect timer on unmount
   useEffect(() => {
+    paymentMountedRef.current = true;
+    const activationGeneration = activationGenerationRef;
     return () => {
+      paymentMountedRef.current = false;
+      activationGeneration.current++;
       if (unlockTimerRef.current !== null) {
         window.clearTimeout(unlockTimerRef.current);
         unlockTimerRef.current = null;
@@ -146,15 +155,26 @@ export const PaymentPage: React.FC = () => {
   }, [navigate, pendingPackageId, setPendingPackage, targetPackageId]);
 
   const handleVerifiedUnlock = useCallback(
-    (sessionPayload: ActivatePaidSessionPayload) => {
-      if (unlockTriggeredRef.current) return;
+    async (sessionPayload: ActivatePaidSessionPayload, qrisProof?: { orderId: string; orderAccessToken: string }) => {
+      if (unlockTriggeredRef.current || (qrisProof && activationFailedRef.current)) return;
       unlockTriggeredRef.current = true;
-      setUnlocked(true);
-      clearPendingPaymentOrderStorage();
-      activatePaidSession(sessionPayload);
-      unlockTimerRef.current = window.setTimeout(() => {
-        navigate('/frames', { replace: true });
-      }, 1350);
+      const generation = ++activationGenerationRef.current;
+      setActivationError(null);
+      try {
+        if (qrisProof) await activateQrisSessionOnBackend(qrisProof);
+        if (!paymentMountedRef.current || generation !== activationGenerationRef.current) return;
+        setUnlocked(true);
+        clearPendingPaymentOrderStorage();
+        activatePaidSession(sessionPayload);
+        unlockTimerRef.current = window.setTimeout(() => {
+          navigate('/frames', { replace: true });
+        }, 1350);
+      } catch {
+        if (!paymentMountedRef.current || generation !== activationGenerationRef.current) return;
+        activationFailedRef.current = true;
+        unlockTriggeredRef.current = false;
+        setActivationError('Pembayaran sudah diterima. Sesi belum tersambung; lanjutkan sesi tanpa membayar ulang.');
+      }
     },
     [activatePaidSession, navigate],
   );
@@ -281,7 +301,7 @@ export const PaymentPage: React.FC = () => {
           packageId: targetPackageId,
         });
         if (res.order.status === 'succeeded' && res.order.unlockedSession) {
-          handleVerifiedUnlock(res.order.unlockedSession);
+          void handleVerifiedUnlock(res.order.unlockedSession, { orderId: res.order.orderId, orderAccessToken: res.orderAccessToken });
         }
       })
       .catch((err) => {
@@ -444,7 +464,7 @@ export const PaymentPage: React.FC = () => {
   useEffect(() => {
     if (!order || !orderAccessToken || unlocked) return;
     if (order.status === 'succeeded' && order.unlockedSession) {
-      handleVerifiedUnlock(order.unlockedSession);
+      void handleVerifiedUnlock(order.unlockedSession, { orderId: order.orderId, orderAccessToken });
       return;
     }
     if (order.status === 'failed') return;
@@ -465,7 +485,7 @@ export const PaymentPage: React.FC = () => {
             setNetworkNotice(null);
             setOrder(parsed.order);
             if (parsed.order.status === 'succeeded' && parsed.order.unlockedSession) {
-              handleVerifiedUnlock(parsed.order.unlockedSession);
+              void handleVerifiedUnlock(parsed.order.unlockedSession, { orderId: parsed.order.orderId, orderAccessToken });
             }
           }
         } catch {
@@ -492,7 +512,7 @@ export const PaymentPage: React.FC = () => {
           setNetworkNotice(null);
           setOrder(latest);
           if (latest.status === 'succeeded' && latest.unlockedSession) {
-            handleVerifiedUnlock(latest.unlockedSession);
+            void handleVerifiedUnlock(latest.unlockedSession, { orderId: latest.orderId, orderAccessToken });
           }
         })
         .catch(() => {
@@ -557,7 +577,7 @@ export const PaymentPage: React.FC = () => {
       });
 
       if (res.order.status === 'succeeded' && res.order.unlockedSession) {
-        handleVerifiedUnlock(res.order.unlockedSession);
+        void handleVerifiedUnlock(res.order.unlockedSession, { orderId: res.order.orderId, orderAccessToken: res.orderAccessToken });
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Gagal membuat kode QRIS.');
@@ -578,7 +598,7 @@ export const PaymentPage: React.FC = () => {
       });
       setOrder(updated);
       if (updated.status === 'succeeded' && updated.unlockedSession) {
-        handleVerifiedUnlock(updated.unlockedSession);
+        void handleVerifiedUnlock(updated.unlockedSession, { orderId: updated.orderId, orderAccessToken });
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Gagal memeriksa status pembayaran.');
@@ -589,6 +609,11 @@ export const PaymentPage: React.FC = () => {
 
   const handleBackToHome = () => {
     playBrickSnap(soundEnabled);
+    if (order?.status === 'succeeded' && !unlocked) {
+      setActivationError('Pembayaran sudah diterima. Lanjutkan sesi ini tanpa membuat pembayaran baru.');
+      return;
+    }
+    activationGenerationRef.current++;
     if (order && orderAccessToken && order.status !== 'succeeded') {
       void abandonPaymentOrder({ orderId: order.orderId, orderAccessToken });
     }
@@ -936,8 +961,25 @@ export const PaymentPage: React.FC = () => {
                   Pembayaran Berhasil!
                 </h2>
                 <p className="max-w-sm text-sm font-semibold text-[#D8EEFF]">
-                  Sesi foto {displayDurationMin} menit Anda telah aktif. Mengarahkan otomatis ke pemilihan bingkai...
+                  {unlocked
+                    ? `Sesi foto ${displayDurationMin} menit Anda telah aktif. Mengarahkan otomatis ke pemilihan bingkai...`
+                    : 'Pembayaran diterima. Menyambungkan sesi foto...'}
                 </p>
+                {activationError && (
+                  <div role="alert" className="max-w-sm space-y-3 text-sm text-[#FFE673]">
+                    <p>{activationError}</p>
+                    <button type="button" data-testid="retry-paid-session-btn"
+                      className="bg-[#FFCC13] px-4 py-2 font-bold text-[#17222C]"
+                      onClick={() => {
+                        if (order?.unlockedSession && orderAccessToken) {
+                          activationFailedRef.current = false;
+                          void handleVerifiedUnlock(order.unlockedSession, { orderId: order.orderId, orderAccessToken });
+                        }
+                      }}>
+                      Lanjutkan Sesi Tanpa Bayar Ulang
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

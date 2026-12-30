@@ -48,6 +48,8 @@ import {
   listAllGalleriesMetadata,
 } from './galleryStore.mjs';
 
+import { getAdminPaymentOrdersSnapshot } from './adminPaymentSnapshot.mjs';
+
 const execFileAsync = promisify(execFile);
 
 const ALLOWED_UPLOAD_CATEGORIES = new Set(['frames', 'stickers', 'idols', 'luts', 'branding']);
@@ -319,7 +321,7 @@ async function buildUnifiedTransactionsList({
   isolatedPublicMode = false,
 } = {}) {
   const orders = isolatedPublicMode
-    ? []
+    ? getAdminPaymentOrdersSnapshot()
     : (await loadLocalPaymentService()).getAllPaymentOrdersSnapshot();
   const cashTxs = await listCashTransactions();
   const galleries = listAllGalleriesMetadata();
@@ -803,7 +805,7 @@ export async function handleAdminApiRequest(req, res, options = {}) {
       });
       const activeCodes = await listCashCodes({ status: 'ACTIVE' });
       const orders = isolatedPublicMode
-        ? []
+        ? getAdminPaymentOrdersSnapshot()
         : (await loadLocalPaymentService()).getAllPaymentOrdersSnapshot();
       const galleries = listAllGalleriesMetadata();
       const settings = await getAllAppSettings();
@@ -949,7 +951,7 @@ export async function handleAdminApiRequest(req, res, options = {}) {
           printerOnline: isolatedPublicMode ? null : printerStatus.printers.some((p) => p.online),
           printerName: isolatedPublicMode ? null : printerStatus.activePrinter,
           boothConnected: !isolatedPublicMode,
-          dataSource: isolatedPublicMode ? 'admin-sqlite-only' : 'booth-local-unified',
+          dataSource: isolatedPublicMode ? 'admin-sqlite-payment-snapshot' : 'booth-local-unified',
           galleriesTotal: galleries.length,
           galleriesReady: galleries.filter((g) => g.uploadStatus === 'ready').length,
         },
@@ -1017,7 +1019,7 @@ export async function handleAdminApiRequest(req, res, options = {}) {
       });
       sendJson(res, 200, {
         transactions,
-        dataSource: isolatedPublicMode ? 'admin-sqlite-only' : 'booth-local-unified',
+        dataSource: isolatedPublicMode ? 'admin-sqlite-payment-snapshot' : 'booth-local-unified',
       });
       return true;
     }
@@ -1095,16 +1097,11 @@ export async function handleAdminApiRequest(req, res, options = {}) {
 
     // 9. Active Session Management
     if (pathname === '/api/admin/sessions/active' && method === 'GET') {
-      if (isolatedPublicMode) {
-        sendJson(res, 501, {
-          error:
-            'Kontrol sesi photobox aktif memerlukan koneksi langsung ke layanan payment/booth tunggal dan dinonaktifkan pada adminPublicServer terisolasi.',
-        });
-        return true;
-      }
       const now = Date.now();
-      const { getAllPaymentOrdersSnapshot } = await loadLocalPaymentService();
-      const orders = getAllPaymentOrdersSnapshot();
+      // Snapshot visibility is read-only; mutations below remain disabled.
+      const orders = isolatedPublicMode
+        ? getAdminPaymentOrdersSnapshot()
+        : (await loadLocalPaymentService()).getAllPaymentOrdersSnapshot();
       const galleries = listAllGalleriesMetadata();
       const galleryBySession = new Map(galleries.map((g) => [g.sessionId, g]));
       const sessions = orders
@@ -1130,7 +1127,7 @@ export async function handleAdminApiRequest(req, res, options = {}) {
             galleryStatus: gal ? gal.uploadStatus : 'pending',
           };
         });
-      sendJson(res, 200, { sessions });
+      sendJson(res, 200, { sessions, readOnly: isolatedPublicMode });
       return true;
     }
 

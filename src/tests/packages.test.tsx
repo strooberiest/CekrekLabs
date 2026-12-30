@@ -97,12 +97,25 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     expect(useSessionStore.getState().pendingPackageId).toBe('PREMIUM');
   });
 
-  it('renders dynamic QRIS on white background via qrcode library with NO manual bypass button, hides expired QRIS, and unlocks automatically on verified succeeded status', async () => {
+  it.each(['retry', 'unmount'] as const)('QRIS cookie handshake (%s): preserves paid proof on failure and never bypasses the protected frame route', async (scenario) => {
+    let finishActivation: (() => void) | undefined;
     let pollStatus: 'pending' | 'succeeded' = 'pending';
+    let sessionCookieEstablished = false;
+    let activationAttempts = 0;
     const expiresAtMs = Date.now() + 5 * 60 * 1000;
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === '/api/payments/session/activate') {
+        activationAttempts++;
+        if (activationAttempts === 1) return { ok: false, status: 503, json: async () => ({}) };
+        if (scenario === 'unmount') await new Promise<void>(resolve => { finishActivation = resolve; });
+        sessionCookieEstablished = true;
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (url === '/api/payments/session/verify') {
+        return { ok: true, status: 200, json: async () => ({ paymentEnabled: true, valid: sessionCookieEstablished, session: sessionCookieEstablished ? { orderId: 'ord_test_qris_01' } : undefined, reason: sessionCookieEstablished ? undefined : 'unpaid' }) };
+      }
       if (url.includes('/api/payments/config')) {
         return {
           ok: true,
@@ -212,11 +225,11 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('EventSource', undefined);
 
-    render(
+    const view = render(
       <MemoryRouter initialEntries={['/payment?pkg=PREMIUM']}>
         <Routes>
           <Route path="/payment" element={<PaymentPage />} />
-          <Route path="/frames" element={<div data-testid="frames-unlocked">Frames Unlocked</div>} />
+          <Route path="/frames" element={<PaidSessionGuard><div data-testid="frames-unlocked">Frames Unlocked</div></PaidSessionGuard>} />
         </Routes>
       </MemoryRouter>,
     );
@@ -249,6 +262,24 @@ describe('Homepage 40–60 px/s Filter Wall, /payment QRIS Page & PaidSessionGua
     expect(await screen.findByTestId('payment-success-panel')).toHaveTextContent(
       'Pembayaran Berhasil!',
     );
+    expect(await screen.findByTestId('retry-paid-session-btn')).toBeInTheDocument();
+    expect(useSessionStore.getState().selectedPackage).toBeNull();
+    expect(screen.queryByTestId('frames-unlocked')).toBeNull();
+    // Back cannot discard a paid order or cause a new charge after handshake failure.
+    fireEvent.click(screen.getByRole('button', { name: /kembali/i }));
+    expect(sessionStorage.getItem('cekreklabs:pending-payment-order:v1')).not.toBeNull();
+    expect(screen.getByTestId('payment-success-panel')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByTestId('retry-paid-session-btn')); });
+    if (scenario === 'unmount') {
+      expect(finishActivation).toBeDefined();
+      view.unmount();
+      await act(async () => { finishActivation?.(); });
+      expect(useSessionStore.getState().selectedPackage).toBeNull();
+      expect(sessionStorage.getItem('cekreklabs:pending-payment-order:v1')).not.toBeNull();
+      return;
+    }
+    await waitFor(() => expect(useSessionStore.getState().selectedPackage?.paymentStatus).toBe('paid'));
+    expect(activationAttempts).toBe(2);
     const unlockedPkg = useSessionStore.getState().selectedPackage;
     expect(unlockedPkg?.packageId).toBe('PREMIUM');
     expect(unlockedPkg?.paymentStatus).toBe('paid');

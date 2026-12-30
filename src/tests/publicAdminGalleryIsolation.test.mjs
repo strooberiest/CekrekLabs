@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Tests use disposable runtimes only; never load the repository .env.
+vi.mock('../../server/envLoader.mjs', () => ({ loadServerEnv: vi.fn(), syncServerEnvIfChanged: vi.fn() }));
 import {
   createAdminUser,
   resetAdminLoginRateLimitForTesting,
@@ -188,7 +191,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(galleryCash.status).toBe(404);
   });
 
-  it('serves admin bootstrap-status, login, HttpOnly+Secure cookie, me, 401 guard, RBAC, and honest 501 for live booth sessions', async () => {
+  it('serves admin bootstrap-status, login, HttpOnly+Secure cookie, me, 401 guard, RBAC, read-only sessions and 501 for session mutations', async () => {
     // 1. Healthcheck
     const health = await dispatchHttp(adminServer, { method: 'GET', url: '/healthz' });
     expect(health.status).toBe(200);
@@ -283,7 +286,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     });
     expect(opFreeCode.status).toBe(403);
 
-    // 7. OPERATOR CAN create normal CASH code and view single-source SQLite overview
+    // 7. OPERATOR CAN create normal CASH code and view unified reporting overview
     const opBasicCode = await dispatchHttp(adminServer, {
       method: 'POST',
       url: '/api/admin/cash-codes',
@@ -300,7 +303,7 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     });
     expect(overviewRes.status).toBe(200);
     const overview = overviewRes.json();
-    expect(overview.systemStatus.dataSource).toBe('admin-sqlite-only');
+    expect(overview.systemStatus.dataSource).toBe('admin-sqlite-payment-snapshot');
     expect(overview.systemStatus.cameraOnline).toBeNull();
     expect(overview.systemStatus.printerOnline).toBeNull();
     expect(overview.systemStatus.boothConnected).toBe(false);
@@ -308,13 +311,18 @@ describe('Isolated Public Admin & Private Gallery Services — Security & Bounda
     expect(overviewRes.text).not.toContain(TEST_SESSION_SECRET);
     expect(overviewRes.text).not.toContain(TEST_ENCRYPTION_KEY);
 
-    // 8. Honest 501 for live booth session control in isolated public mode
+    // 8. Read-only session snapshot, but live session mutation remains disabled
     const sessionsRes = await dispatchHttp(adminServer, {
       method: 'GET',
       url: '/api/admin/sessions/active',
       headers: { cookie: opCookie },
     });
-    expect(sessionsRes.status).toBe(501);
+    expect(sessionsRes.status).toBe(200);
+    expect(sessionsRes.json()).toMatchObject({ sessions: [], readOnly: true });
+    const sessionMutation = await dispatchHttp(adminServer, {
+      method: 'POST', url: '/api/admin/sessions/example/end', headers: { cookie: opCookie },
+    });
+    expect(sessionMutation.status).toBe(501);
 
     // 9. SUPER_ADMIN can list users without leaking password hashes
     const saLogin = await dispatchHttp(adminServer, {

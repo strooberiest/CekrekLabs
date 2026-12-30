@@ -269,6 +269,29 @@ export interface VerifiedBackendSessionInfo {
   overtimePaymentThresholdSeconds?: number;
 }
 
+export async function activateQrisSessionOnBackend(params: {
+  orderId: string;
+  orderAccessToken: string;
+}): Promise<void> {
+  const res = await fetch('/api/payments/session/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(params),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({})) as { ok?: boolean };
+  if (!res.ok || data.ok !== true) {
+    throw new Error('Pembayaran sudah diterima, tetapi aktivasi sesi belum berhasil. Coba lanjutkan sesi tanpa membayar ulang.');
+  }
+  // Do not navigate or discard the pending order until the browser can use the
+  // cookie. A blocked cookie/edge request must leave a recoverable paid screen.
+  const verified = await verifyPaidSessionOnBackend({});
+  if (!verified.valid || verified.transientError || verified.session?.orderId !== params.orderId) {
+    throw new Error('Sesi pembayaran belum dapat diverifikasi.');
+  }
+}
+
 export async function verifyPaidSessionOnBackend(params: {
   orderId?: string | null;
   paidSessionToken?: string | null;

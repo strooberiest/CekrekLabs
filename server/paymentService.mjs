@@ -1551,10 +1551,15 @@ export async function handlePaymentApiRequest(req, res) {
           prevOrder = await reconcileOrderWithFintar(prevOrder, { force: true });
         }
 
+        // Quarantined late settlements require PIN-verified operator recovery;
+        // an order-access proof alone must not remove that quarantine on resume.
+        if (prevOrder.status === 'succeeded' && prevOrder.latePaidNeedsRecovery) {
+          sendJson(res, 409, { error: 'Pembayaran diterima terlambat. Minta petugas memulihkan sesi; jangan membayar ulang.' });
+          return true;
+        }
         // 1) If customer ALREADY paid on the previous order and hasn't used it, unlock immediately without charging again!
         if (prevOrder.status === 'succeeded' && !prevOrder.sessionConsumed) {
           prevOrder.abandoned = false;
-          prevOrder.latePaidNeedsRecovery = false;
           saveOrder(prevOrder);
           sendJson(res, 200, {
             reusedPaidOrder: true,
@@ -1932,6 +1937,45 @@ export async function handlePaymentApiRequest(req, res) {
         orderAccessToken,
         order: toPublicOrder(upgradeOrder, false),
       });
+      return true;
+    }
+
+    // Exchange an authenticated, already-settled base order for the same
+    // HttpOnly browser session used by CASH. SSE cannot set response cookies
+    // after its headers have been sent, so the client must await this handshake.
+    if (req.method === 'POST' && pathname === '/api/payments/session/activate') {
+      const origin = String(getHeader(req, 'origin') || '');
+      const host = String(getHeader(req, 'host') || '');
+      let sameOrigin = true;
+      if (origin) {
+        try { sameOrigin = new URL(origin).host === host; } catch { sameOrigin = false; }
+      }
+      if (!sameOrigin || getHeader(req, 'sec-fetch-site') === 'cross-site' ||
+          !String(getHeader(req, 'content-type') || '').toLowerCase().startsWith('application/json')) {
+        sendJson(res, 403, { error: 'Aktivasi sesi harus dari halaman pembayaran yang sama.' });
+        return true;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const orderId = sanitizeOrderId(body.orderId || '');
+      const order = orderId ? loadOrderById(orderId) : null;
+      if (!order || !verifyHashedToken(order.orderAccessTokenHash, String(body.orderAccessToken || ''))) {
+        sendJson(res, 401, { error: 'Bukti akses pembayaran tidak valid.' });
+        return true;
+      }
+      if (order.status !== 'succeeded' || order.sessionConsumed ||
+          order.latePaidNeedsRecovery || order.mode !== cfg.mode ||
+          (order.transactionType && order.transactionType !== 'SESSION')) {
+        sendJson(res, 409, { error: 'Pembayaran belum dapat mengaktifkan sesi.' });
+        return true;
+      }
+      const session = ensurePaidSessionMinted(order, cfg);
+      if (!session?.paidSessionToken) {
+        sendJson(res, 409, { error: 'Sesi pembayaran belum tersedia.' });
+        return true;
+      }
+      const proof = encodeURIComponent(`${order.orderId}.${session.paidSessionToken}`);
+      res.setHeader('Set-Cookie', `cekreklabs_paid_session=${proof}; Path=/api/payments/session/; HttpOnly; Secure; SameSite=Strict; Max-Age=1800`);
+      sendJson(res, 200, { ok: true });
       return true;
     }
 

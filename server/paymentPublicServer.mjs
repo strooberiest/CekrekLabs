@@ -17,7 +17,7 @@ loadServerEnv(false);
 const WEBHOOK_PATH = '/api/webhooks/fintar';
 const ORDER_PATH = /^\/api\/payments\/orders(?:\/ord_[a-zA-Z0-9_-]+(?:\/(?:stream|abandon))?)?$/;
 const OVERTIME_PATH = /^\/api\/payments\/overtime\/orders(?:\/ord_ot_[a-zA-Z0-9_-]+)?$/;
-const SESSION_PATH = /^\/api\/payments\/session\/(?:verify|stop-timer|consume)$/;
+const SESSION_PATH = /^\/api\/payments\/session\/(?:activate|verify|stop-timer|consume)$/;
 const CONFIG_PATH = '/api/payments/config';
 const OPERATOR_RECOVERY_PATH = '/api/payments/operator/recover';
 const ORDER_CREATE_WINDOW_MS = 10 * 60 * 1000;
@@ -56,7 +56,7 @@ function isPublicPaymentRoute(method, pathname) {
   }
   if (SESSION_PATH.test(pathname)) {
     return (pathname.endsWith('/verify') && (method === 'GET' || method === 'POST')) ||
-      (/(?:stop-timer|consume)$/.test(pathname) && method === 'POST');
+      (/(?:activate|stop-timer|consume)$/.test(pathname) && method === 'POST');
   }
   return false;
 }
